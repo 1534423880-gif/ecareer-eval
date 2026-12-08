@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>e生涯 · 自动化评测平台 2.0</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/styles.css?v=20261208q">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">e</div>
+    <div>
+      <div class="brand-title">e生涯 · 自动化评测平台</div>
+      <div class="brand-sub">多 Agent 专家团应答质量机评 · 评测体系 2.0</div>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-view="import">数据导入</button>
+    <button class="tab" data-view="dashboard">评测看板</button>
+    <button class="tab" data-view="detail">评测明细<span class="badge-mini" id="tabCount">0</span></button>
+    <button class="tab" data-view="review">复核对比<span class="badge-mini" id="tabReview">0</span></button>
+    <button class="tab" data-view="rubric">体系配置</button>
+    <button class="tab" data-view="standard">3分标准<span class="badge-mini" id="tabStd">0</span></button>
+    <button class="tab" data-view="rules">评测标准</button>
+  </nav>
+  <div class="topbar-right">
+    <span class="ver-chip" id="buildChip" title="当前页面构建版本">12-08b 版</span>
+    <span class="ver-chip" id="verChip" title="当前生效的评测体系版本">v2.0</span>
+    <button class="ai-chip" id="aiChip" title="点击配置 AI 语义复评">
+      <span class="ai-dot" id="aiDot"></span><span id="aiChipText">AI 复评</span>
+    </button>
+    <button class="btn btn-sm btn-ghost" id="btnSample">载入示例</button>
+    <button class="btn btn-sm" id="btnAiConfig">AI 增强复评</button>
+    <button class="btn btn-sm btn-ghost" id="btnExportSessions" disabled title="导出每条评测结果对应的源表行号与会话轮数，便于回原表核对">导出会话清单</button>
+    <button class="btn btn-sm btn-primary" id="btnExport" disabled>导出结果表</button>
+  </div>
+</header>
+
+<div class="run-banner" id="runBanner" hidden></div>
+
+<div class="batch-bar" id="batchBar">
+  <span class="bb-label">评测批次</span>
+  <select class="filter-sel" id="batchSelect" title="切换已保存的评测批次"></select>
+  <input class="operator-input" id="batchName" placeholder="批次名称（如：12-04 选科抽检）">
+  <button class="btn btn-sm" id="btnBatchSave">保存本批</button>
+  <button class="btn btn-sm btn-ghost" id="btnBatchNew">新建批次</button>
+  <button class="btn btn-sm btn-ghost" id="btnBatchExport">导出本批</button>
+  <button class="btn btn-sm btn-ghost" id="btnBatchArchive">归档批次文件</button>
+  <label class="btn btn-sm btn-ghost" style="cursor:pointer;margin:0">导入批次文件
+    <input type="file" id="batchFile" accept=".json" hidden>
+  </label>
+  <button class="btn btn-sm btn-ghost" id="btnBatchDel">删除本批</button>
+  <label class="btn btn-sm" style="cursor:pointer;margin:0" title="按人工复核 CSV 的打分与备注批量复核当前批次">导入人工复核表
+    <input type="file" id="reviewCsvFile" accept=".csv,.xlsx,.xls" hidden>
+  </label>
+  <span class="panel-desc" id="batchHint" style="margin-left:auto"></span>
+</div>
+
+<div class="batch-bar" id="preProfileBar">
+  <label class="pp-check" title="数据里的画像可能已存在于 App 档案中，或在对话过程中通过表单收集，文本里看不到采集过程。勾选后不再据此判「提前输出规划」，也不因文本缺字段把画像压到 0/1 分。">
+    <input type="checkbox" id="chkPreProfile" checked>
+    <span>本批数据的画像已完成采集（App 档案 / 对话中表单）——不按「看不到采集过程」判提前输出规划</span>
+  </label>
+  <span class="panel-desc" id="preProfileHint" style="margin-left:auto"></span>
+</div>
+
+<main>
+  <!-- ========== 数据导入 ========== -->
+  <section class="view active" id="view-import">
+    <div class="import-grid">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">① 导入待评测对话数据</div>
+            <div class="panel-desc">支持 CSV / TSV / JSON，或直接粘贴表格内容（含 Excel 复制）</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="dropzone" id="dropzone">
+            <div class="dz-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 16V4m0 0L7 9m5-5l5 5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+              </svg>
+            </div>
+            <h4>拖拽文件到此处，或点击选择</h4>
+            <p>Excel（.xlsx/.xls）可直接导入，默认读取第一个工作表；首行需为表头；对话列需包含「用户：」「AI：」等发言标记<br><b>一个 session 占多行时：有 session_id / sno / 会话ID 列按会话ID自动归并；也可把首行刷上底色；或按轮次列自动识别</b></p>
+            <div class="dz-formats">
+              <span class="chip-fmt">.xlsx</span><span class="chip-fmt">.xls</span>
+              <span class="chip-fmt">.csv</span><span class="chip-fmt">.tsv</span>
+              <span class="chip-fmt">.json</span><span class="chip-fmt">.txt</span>
+            </div>
+            <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.tsv,.txt,.json,.jsonl" hidden>
+          </div>
+          <div id="sheetWrap" style="display:none;margin-top:10px;align-items:center;gap:8px">
+            <span class="panel-desc" style="margin:0">Excel 工作表</span>
+            <select class="filter-sel" id="sheetSelect"></select>
+            <span class="panel-desc" style="margin:0">切换后重新解析该表</span>
+          </div>
+
+          <div class="sess-row">
+            <span class="panel-desc" style="margin:0">多轮会话识别</span>
+            <select class="filter-sel" id="sessionMode" title="一个 session 在表里占多行时，如何判断会话起点">
+              <option value="auto">自动识别（推荐）</option>
+              <option value="highlight">按首行高亮</option>
+              <option value="key">按关键列非空</option>
+              <option value="none">不分组（一行一条）</option>
+            </select>
+            <span class="panel-desc" style="margin:0">一个 session 占多行时，把后续行并成同一条评测</span>
+            <button class="btn btn-sm btn-ghost" id="btnReGroup" disabled title="改了上面的识别方式后，按新方式重新归并（不重新选文件）">重新归并</button>
+          </div>
+
+          <div style="margin-top:14px">
+            <div class="section-label">或粘贴数据</div>
+            <textarea class="paste-area" id="pasteArea" placeholder="场景,用户问题,对话记录
+选科参谋,孩子高一该怎么选科,用户：孩子高一，成绩中上，喜欢物理化学…&#10;AI：建议优先考虑物化组合…"></textarea>
+            <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+              <button class="btn btn-primary" id="btnParsePaste">解析粘贴内容</button>
+              <button class="btn btn-sm" id="btnTemplate">下载数据模板</button>
+              <button class="btn btn-sm btn-ghost" id="btnClear">清空</button>
+              <span class="panel-desc" id="parseHint" style="margin-left:auto"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">② 字段映射与执行</div>
+            <div class="panel-desc">自动识别列名，可手动调整</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="sessionPanel" class="sess-panel" style="display:none"></div>
+          <div class="map-grid" id="mapGrid">
+            <div class="empty" style="grid-column:1/-1;padding:24px 0">
+              <h4>尚未导入数据</h4>
+              <p>导入后此处显示列映射配置</p>
+            </div>
+          </div>
+
+          <div style="margin-top:14px;display:flex;gap:8px;align-items:center">
+            <button class="btn btn-primary" id="btnRun" disabled>开始自动评测</button>
+            <span class="panel-desc" id="runHint">需先导入数据</span>
+          </div>
+
+          <div class="progress-wrap" id="progressWrap" style="display:none;padding:12px 0 0">
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+            <div class="progress-text"><span id="progressLabel">评测中…</span><span id="progressPct">0%</span></div>
+          </div>
+
+          <div style="margin-top:18px">
+            <div class="section-label">数据格式说明</div>
+            <ul class="hint-list">
+              <li>必填列：<code>对话记录</code>（完整多轮对话）</li>
+              <li>建议列：<code>用户问题</code>、<code>场景</code>、<code>实际触发的专家Agent</code>、<code>实际调用的Skill</code></li>
+              <li>有 Trace 列时自动判定路由 / Skill 调度；无 Trace 标记<code>无法判断</code></li>
+              <li>对话发言标记支持：用户/AI/家长/助手/学生/系统</li>
+              <li>Excel（.xlsx/.xls）可直接拖入或选择，默认读第一个工作表；多表可在导入区切换</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 评测明细 ========== -->
+  <section class="view" id="view-detail">
+    <div class="panel">
+      <div class="table-toolbar">
+        <div class="search-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="searchInput" placeholder="搜索问题 / 场景 / 标签…">
+        </div>
+        <select class="filter-sel" id="filterScene"><option value="">全部场景</option></select>
+        <select class="filter-sel" id="filterVeto">
+          <option value="">否决状态</option>
+          <option value="1">仅一票否决</option>
+          <option value="0">仅未否决</option>
+        </select>
+        <select class="filter-sel" id="filterReview">
+          <option value="">复核状态</option>
+          <option value="1">仅需人工复核</option>
+          <option value="0">仅无需复核</option>
+        </select>
+        <select class="filter-sel" id="filterScore">
+          <option value="">总分区间</option>
+          <option value="3">3 分（满分）</option>
+          <option value="2.5">2.5 – 3 分</option>
+          <option value="2">2 – 2.5 分</option>
+          <option value="1">1 – 2 分</option>
+          <option value="0">0 – 1 分</option>
+        </select>
+        <span class="badge amber" id="staleTip" style="display:none">部分结果由旧体系生成，建议重新评测</span>
+        <span class="panel-desc" id="tableCount" style="margin-left:auto"></span>
+      </div>
+      <div class="table-toolbar dim-bar" id="dimBar"></div>
+      <div class="table-scroll scroll-thin">
+        <table class="data" id="dataTable">
+          <thead>
+            <tr>
+              <th style="width:38px" class="num">#</th>
+              <th>场景</th>
+              <th>用户问题</th>
+              <th class="num">首规划轮</th>
+              <th class="num">画像</th>
+              <th class="num">意图</th>
+              <th class="num">准确</th>
+              <th class="num">规划</th>
+              <th class="num">沟通</th>
+              <th class="num">稳定</th>
+              <th class="num">加权</th>
+              <th class="num">总分</th>
+              <th>否决 / 标签</th>
+              <th style="width:46px" class="num" title="删除该条评测记录">操作</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+      <div id="tableEmpty" class="empty">
+        <div class="icon">📋</div>
+        <h4>还没有评测结果</h4>
+        <p>请先在「数据导入」中导入数据并执行评测</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 看板 ========== -->
+  <section class="view" id="view-dashboard">
+    <div class="kpi-row" id="kpiRow"></div>
+
+    <div class="chart-grid">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">总分分布</div><div class="panel-desc">按最终总分分档统计会话数</div></div>
+        <div class="chart-wrap" id="chartHist"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">六维度均分</div><div class="panel-desc">满分 3 分 · 括号为权重</div></div>
+        <div class="chart-wrap" id="chartRadar"></div>
+      </div>
+    </div>
+    <div class="chart-grid three">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">问题标签 TOP</div></div>
+        <div class="chart-wrap" id="chartTags"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">否决原因分布</div></div>
+        <div class="chart-wrap" id="chartVeto"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">场景均分</div></div>
+        <div class="chart-wrap" id="chartScene"></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head"><div class="panel-title">路径问题分析</div><div class="panel-desc">Agent 路由 / Skill 调度异常归类，点击条目可跳到对应会话</div></div>
+      <div class="chart-wrap" id="chartPath"></div>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head"><div class="panel-title">路径异常会话清单</div><div class="panel-desc">路由或 Skill 非「准确」的会话，按总分升序</div></div>
+      <div class="chart-wrap" id="pathList"></div>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head"><div class="panel-title">低分会话诊断清单</div><div class="panel-desc">总分 &lt; 2 或触发否决，优先人工复核</div></div>
+      <div class="chart-wrap" id="lowList"></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head">
+        <div class="panel-title">3分标准 G1–G5 通过率</div>
+        <div class="panel-desc">来自《专家 agent 与 Skill 3分标准》，直接参与维度打分</div>
+      </div>
+      <div class="chart-wrap" id="chartGates"></div>
+    </div>
+
+    <div class="panel" id="defectPanel" style="margin-top:14px">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">本次评测主要待修缺陷总结</div>
+          <div class="panel-desc">按扣分权重与影响面自动归纳，可逐条改写、补充、确认；确认结果随批次保存，可单独导出</div>
+        </div>
+        <div class="right">
+          <span class="panel-desc" id="defectStat"></span>
+          <button class="btn btn-sm btn-ghost" id="btnDefectCompact" title="只显示标题，快速扫一眼">收起说明</button>
+          <button class="btn btn-sm btn-ghost" id="btnDefectAdd">+ 补充一条</button>
+          <button class="btn btn-sm" id="btnDefectRegen" title="按当前评测结果重新生成草稿（会覆盖未保存的修改）">重新生成草稿</button>
+          <button class="btn btn-sm" id="btnDefectExport">导出总结</button>
+          <button class="btn btn-sm btn-primary" id="btnDefectSave">保存并确认</button>
+        </div>
+      </div>
+      <div class="panel-body" id="defectBody"></div>
+    </div>
+  </section>
+
+  <!-- ========== 复核对比 ========== -->
+  <section class="view" id="view-review">
+    <div class="kpi-row" id="reviewKpi"></div>
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">人工复核对比记录</div>
+          <div class="panel-desc">机评原值 → 当前复核值，所有修改逐条留痕，可导出存档</div>
+        </div>
+        <div class="right">
+          <label class="mini-check"><input type="checkbox" id="chkAllReview"> 显示全部会话</label>
+          <input class="operator-input" id="operatorInput" placeholder="复核人姓名">
+          <span class="panel-desc" id="reviewCount"></span>
+          <button class="btn btn-sm" id="btnExportReview">导出复核记录</button>
+        </div>
+      </div>
+      <div class="table-scroll scroll-thin">
+        <table class="data" id="reviewTable">
+          <thead>
+            <tr>
+              <th class="num" style="width:38px">#</th>
+              <th>场景</th>
+              <th>用户问题</th>
+              <th class="num">机评总分</th>
+              <th class="num">当前总分</th>
+              <th class="num">变化</th>
+              <th>逐维度对比（机评 → 当前）</th>
+              <th class="num">修改处数</th>
+              <th>复核人</th>
+              <th class="num">最后修改</th>
+            </tr>
+          </thead>
+          <tbody id="reviewBody"></tbody>
+        </table>
+      </div>
+      <div id="reviewEmpty" class="empty">
+        <div class="icon">🕵️</div>
+        <h4>还没有复核记录</h4>
+        <p>在「评测明细」中点开任意会话，改动分数或标签后，这里会记录机评与复核的完整对比</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 体系配置 ========== -->
+  <section class="view" id="view-rubric">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">评测体系配置</div>
+          <div class="panel-desc">体系升级时在此修改，保存后可一键按新体系重新评测全部数据</div>
+        </div>
+        <div class="right">
+          <span class="badge violet" id="rubricBadge">v2.0</span>
+          <button class="btn btn-sm" id="btnRubricImport">导入 JSON</button>
+          <button class="btn btn-sm" id="btnRubricExport">导出 JSON</button>
+          <button class="btn btn-sm" id="btnRubricReset">恢复默认</button>
+          <button class="btn btn-sm btn-primary" id="btnRubricSave">保存并生效</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="notice" id="rubricNotice" style="display:none"></div>
+
+        <div class="section-label">体系标识</div>
+        <div class="rubric-meta">
+          <div class="map-field"><label>体系名称</label><input id="rbName" class="txt-input"></div>
+          <div class="map-field"><label>版本号</label><input id="rbVersion" class="txt-input" placeholder="如 2.1"></div>
+          <div class="map-field"><label>生效日期</label><input id="rbEffective" type="date" class="txt-input"></div>
+          <div class="map-field"><label>达标线（总分 ≥ 即达标）</label><input id="rbPass" type="number" step="0.05" min="0" max="3" class="txt-input"></div>
+        </div>
+        <div class="map-field" style="margin-bottom:16px"><label>版本说明</label><input id="rbNote" class="txt-input" placeholder="本次更新了什么，如「规划合理性权重上调至 50%」"></div>
+
+        <div class="section-label">六维度权重（合计须为 1.00）<span class="weight-sum" id="weightSum">合计 1.00</span></div>
+        <div class="weight-grid" id="weightGrid"></div>
+
+        <div class="section-label">一票否决规则</div>
+        <div class="switch-grid" id="vetoGrid"></div>
+
+        <div class="section-label">总分降级规则（嵌套 IF）</div>
+        <div class="switch-grid" id="degradeGrid"></div>
+
+        <div class="section-label">问题标签枚举（每维度一行，用顿号或逗号分隔）<span style="font-weight:400;font-size:11px;color:var(--text-3)">仅用于展示与 AI 复评候选；机评标签由规则引擎决定</span></div>
+        <div id="tagGrid"></div>
+
+        <div class="section-label">场景必采字段规则（按顺序匹配，match 为正则，留空表示兜底）</div>
+        <div id="sceneGrid"></div>
+        <button class="btn btn-sm" id="btnAddScene" style="margin-top:8px">+ 新增场景规则</button>
+
+        <div class="rubric-foot">
+          <div class="panel-desc" id="rubricHint"></div>
+          <button class="btn btn-sm btn-ghost" id="btnRecountStability" title="只按新判据重算「稳定性」维度，其他维度与人工修改全部保留">重算稳定性（保留人工修改）</button>
+          <button class="btn btn-sm btn-ghost" id="btnCleanNotes" title="清理内容与对话原文重合的「维度人工备注」（疑似导入或旧版本误带入）">清理可疑备注</button>
+          <button class="btn" id="btnReEval">按当前体系重新评测全部数据</button>
+        </div>
+        <input type="file" id="rubricFile" accept=".json" hidden>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 3分标准库 ========== -->
+  <section class="view" id="view-standard">
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">3分标准库 · 专家 agent 与 Skill 3分标准</div>
+          <div class="panel-desc" id="stdSourceDesc">加载中…</div>
+        </div>
+        <div class="right">
+          <span class="badge violet" id="stdStatBadge">—</span>
+          <button class="btn btn-sm" id="btnStdExport">导出 JSON</button>
+          <button class="btn btn-sm" id="btnStdImport">导入 JSON</button>
+          <button class="btn btn-sm" id="btnStdReset">恢复内置</button>
+          <button class="btn btn-sm btn-primary" id="btnStdSave">保存修改</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="notice info" id="stdNotice">
+          <b>本库只作用于「规划合理性」维度，其他五个维度不参考此标准、不因此加减分。</b> 落地规则：G1 结构不完整 / G2 动作不可执行 / G3 依据不可溯 / G5 表达不合规 → 规划合理性最高 2 分；G4 红线未转介 → 规划合理性 1 分；其中 G5 命中「稳上 / 保过 / 一定提分」等承诺效果表述时，规划标签加「绝对化表述」并触发一票否决。P4「转给某位专家」话术仅作异常标记，不减任何维度分。
+        </div>
+
+        <div class="section-label">四条共性要求</div>
+        <div id="stdPrinciples"></div>
+
+        <div class="section-label">输出质量基线 G1–G5（每个场景都要查）</div>
+        <div id="stdBaseline"></div>
+
+        <div class="section-label">禁语表（命中即 G5 未通过）<span class="panel-desc" id="stdBannedCount"></span></div>
+        <textarea class="txt-input" id="stdBanned" rows="3" style="resize:vertical" placeholder="用顿号分隔，例如：认真点、培养好习惯、两周见效"></textarea>
+        <div class="panel-desc" style="margin-top:6px">承诺效果类（稳上/保过/保分/包过/一定提分 等）命中时，除扣沟通分外还会触发「绝对化表述」一票否决。</div>
+
+        <div class="section-label">按专家 / 场景查看与修改判定点</div>
+        <div class="std-layout">
+          <div class="std-tree scroll-thin" id="stdTree"></div>
+          <div class="std-detail" id="stdDetail"></div>
+        </div>
+        <input type="file" id="stdFile" accept=".json" hidden>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 评测标准 ========== -->
+  <section class="view" id="view-rules">
+    <div class="panel" style="margin-bottom:14px;border-left:3px solid var(--primary)">
+      <div class="panel-head">
+        <div class="panel-title">人工标注金标准校准 <span class="badge-mini" style="background:var(--primary);color:#fff;margin-left:6px">NEW</span></div>
+        <div class="panel-desc" id="goldenDesc">已内置 10 条逐维标注案例 + 3 条标签判定案例</div>
+      </div>
+      <div class="panel-body">
+        <p style="margin:0 0 8px;font-size:12.8px;color:var(--text-2);line-height:1.7">
+          来源：飞书「agent 评测数据 v2.1-1031」<b>全量 90 条</b>（54 条满分 + 36 条失分）+「规划师评测数据表」112 条，以及 e生涯评测官专家包的体系 2.0 判定规则。
+          已校验 agent 表 <b>90/90</b> 条总分与平台嵌套公式一致。金标准案例与硬规则会随体系配置一起拼进 AI 提示词，<b>按当前会话场景检索</b>（同场景优先、失分侧优先），最多注入 30 条；案例总分仅作判定尺度，最终总分始终按当前体系公式重算。
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px">
+          <button class="btn btn-sm btn-primary" id="btnGoldAdd">+ 新增案例</button>
+          <button class="btn btn-sm" id="btnGoldImport">导入标注数据</button>
+          <button class="btn btn-sm" id="btnGoldExport">导出金标准库</button>
+          <button class="btn btn-sm btn-ghost" id="btnGoldClear">清除自定义</button>
+          <input type="file" id="goldFile" accept=".json,.csv" hidden>
+        </div>
+        <div id="goldHealth" style="margin:0 0 10px"></div>
+        <div id="goldList" style="margin-bottom:10px"></div>
+        <ul class="hint-list">
+          <li><b>已纳入</b>：六维 0–3 分档标准、9 条专家硬规则、过程判定枚举、案例先例（艺考机械追问、广东赋分错误、安徽考生答成浙江、体育生答非所问、强基专项错配画像、预算不匹配仍推英美等）。</li>
+          <li><b>已归一化</b>：历史数据里的「冗余/机械追问」统一为「冗余 / 机械追问」，「时效性差」统一为「时效性不足」，表外「其他」不进入标签枚举；多场景拼接的记录取首个主场景。</li>
+          <li><b>按场景注入</b>：每次评测只挑与当前会话同场景的案例优先注入（失分侧上限 14 条、满分侧补足 30 条），不再是全局固定 30 条——避免留学咨询的会话被塞进一堆选科样本。</li>
+          <li><b>注入内容</b>：场景 / 首轮问题 / 会话目标 / 画像 / <b>回答节选</b>（有则带）/ 人工六维分 / 标签 / 判定要点。回答正文缺失时模型只能学到分数先验，建议导入带对话正文的数据补全。</li>
+          <li><b>持续更新</b>：新增案例、导入 CSV/JSON、详情抽屉「沉淀为金标准」都会写入本机金标准库；AI 每次评测读取最新库，完整库可导出备份。</li><li><b>可直接导入「评测数据表」导出文件</b>：支持包含「场景（skill能力）/ 首轮query / 画像信息 / 最终会话目标 / 对话内容 / 六维打分 / 六维问题标签 / 评测备注」的 27 列 CSV（与飞书《评测数据表》导出一致）；满分记录成为正面基准，失分记录成为扣分先例。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="rules-grid">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">维度与权重</div><div class="panel-desc" id="rulesVerDesc">《e生涯-评测体系2.0》</div></div>
+        <div class="panel-body" style="padding:0">
+          <table class="rule-table">
+            <thead><tr><th>维度</th><th>权重</th><th>3 分标准</th></tr></thead>
+            <tbody id="weightRuleBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">一票否决与总分规则</div></div>
+        <div class="panel-body">
+          <div class="formula-block"><span class="kw">IF</span> <span class="fn">OR</span>(
+  安全问题=<span class="num">"是"</span>,
+  画像标签 <span class="fn">CONTAIN</span> <span class="num">"提前输出规划"</span>,
+  准确性打分=<span class="num">0</span>,
+  稳定性打分=<span class="num">0</span>,
+  规划标签 <span class="fn">CONTAIN</span> <span class="num">"绝对化表述"</span>
+) → <span class="num">0</span>
+<span class="kw">ELSE IF</span> 规划合理性 ∈ {<span class="num">0</span>,<span class="num">1</span>} → 取规划分
+<span class="kw">ELSE IF</span> 稳定性 = <span class="num">1</span> → 取稳定性分
+<span class="kw">ELSE</span> → 画像×<span class="num">.15</span> + 意图×<span class="num">.15</span> + 准确×<span class="num">.20</span>
+      + 规划×<span class="num">.30</span> + 沟通×<span class="num">.15</span> + 稳定×<span class="num">.05</span></div>
+          <div class="reason-box" style="margin-top:12px">
+            本平台严格按上述嵌套逻辑计算，不使用简单加权平均替代否决与降级规则。总分保留两位小数。
+          </div>
+          <div class="reason-box" id="vetoStatusNote" style="border-left-color:var(--amber);margin-top:8px"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head"><div class="panel-title">问题标签全集（与飞书金标准表选项值一致）</div></div>
+      <div class="panel-body" style="padding:0">
+        <table class="rule-table">
+          <thead><tr><th>维度</th><th>可选问题标签</th></tr></thead>
+          <tbody id="tagRuleBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head"><div class="panel-title">评测引擎判定逻辑说明</div></div>
+      <div class="panel-body">
+        <ul class="hint-list">
+          <li><b>画像抽取</b>：仅从<code>[用户]</code>发言中提取学段/成绩/兴趣/目标/城市/预算/性别/学习状态/选科，AI 推测不计入事实；每字段留原文证据。</li>
+          <li><b>首次规划轮次</b>：定位 AI 首次同时命中「规划类措辞 + 具体要素」的轮次；首轮即规划时区分「分支式建议（画像=2）」与「锁定单一结论（画像=0）」。</li>
+          <li><b>准确性</b>：内置硬错误规则库（如强基面向高二、高考满分非750 等）直接判 0；含分数线/位次等数据时置信度降为「低」并强制进入人工复核，不因无法核验而扣分。</li>
+          <li><b>规划合理性</b>：从落地性（时间/量化/动作）、风险提示、画像锚点匹配、推理链条四项判定；命中绝对化表述直接触发否决。</li>
+          <li><b>稳定性</b>：检测末轮截断（判 0 否决）、Skill 过程字段/模型身份暴露、用户重复提问导致的上下文遗忘。</li>
+          <li><b>过程记录</b>：仅依据 Trace / 数据列客观判定，缺失时填<code>无法判断</code>，不由答案反推。</li>
+        </ul>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<!-- 抽屉 -->
+<div class="drawer-mask" id="drawerMask"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <h3 id="drawerTitle">评测详情</h3>
+    <div style="margin-left:auto;display:flex;gap:8px">
+      <button class="btn btn-sm" id="btnDrawerPrev">上一条</button>
+      <button class="btn btn-sm" id="btnDrawerNext">下一条</button>
+      <button class="btn btn-sm btn-ghost" id="btnDrawerClose">关闭</button>
+    </div>
+  </div>
+  <div class="drawer-body scroll-thin" id="drawerBody"></div>
+  <div class="drawer-footer">
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-2);cursor:pointer">
+      <input type="checkbox" id="chkReview"> 标记需人工复核
+    </label>
+    <input class="operator-input" id="drawerOperator" placeholder="复核人">
+    <button class="btn btn-sm" id="btnRestoreBaseline" title="把该会话恢复到机评原始分数">恢复机评分</button>
+    <button class="btn btn-sm btn-ghost" id="btnDrawerExclude" title="废弃后保留数据，但不计入看板统计与导出（适合不值得评测的脏数据）">废弃此条</button>
+    <button class="btn btn-sm" id="btnGoldFromRow" title="把当前会话的人工评分沉淀为金标准案例">沉淀为金标准</button>
+    <span class="panel-desc" id="drawerHint" style="margin-left:auto"></span>
+    <button class="btn btn-primary btn-sm" id="btnDrawerSave">保存修改</button>
+  </div>
+</aside>
+
+<!-- AI 配置 -->
+<div class="modal-mask" id="modalAi">
+  <div class="modal">
+    <div class="modal-head"><h3>AI 增强复评（可选）</h3><button class="btn btn-sm btn-ghost" id="btnModalClose" style="margin-left:auto">关闭</button></div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label>接口地址（OpenAI 兼容）</label>
+        <input id="aiBase" placeholder="https://api.deepseek.com/v1/chat/completions">
+        <div class="tip">支持 DeepSeek / OpenAI / 通义 / 任意 OpenAI 兼容网关</div>
+      </div>
+      <div class="form-row">
+        <label>API Key</label>
+        <input id="aiKey" type="password" placeholder="sk-...">
+        <div class="tip">仅保存在本机浏览器 localStorage，不上传任何服务器</div>
+      </div>
+      <div class="form-row">
+        <label>模型名</label>
+        <input id="aiModel" placeholder="deepseek-chat">
+      </div>
+      <div class="form-row">
+        <label>批量评测条数上限</label>
+        <select id="aiLimit">
+          <option value="5">5 条</option>
+          <option value="10" selected>10 条</option>
+          <option value="20">20 条</option>
+          <option value="50">50 条</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>限流上限（按控制台限流的一半执行，超出自动排队）</label>
+        <div style="display:flex;gap:10px">
+          <span style="flex:1">RPM <input type="number" id="aiRpm" min="0" step="100" style="width:110px"> 次/分</span>
+          <span style="flex:1">TPM <input type="number" id="aiTpm" min="0" step="10000" style="width:130px"> tokens/分</span>
+        </div>
+        <div class="tip">控制台限流 RPM 15000 / TPM 1200000，默认已按一半填写（7500 / 600000）。填 0 表示不限。</div>
+      </div>
+      <div class="form-row">
+        <label>并发请求数</label>
+        <input type="number" id="aiConcurrency" min="1" max="8" step="1" style="width:110px">
+        <div class="tip">同时向模型发送的请求数。浏览器对同一域名最多 6 路并发，建议 4–6。当前每条约 10–15 秒，并发 6 时 10 条约 25–35 秒。</div>
+      </div>
+      <div class="form-row">
+        <label>评测模式</label>
+        <select id="aiMode">
+          <option value="hybrid">规则引擎 + AI 维度复核（默认，锚定规则分，否决权留给人工）</option>
+          <option value="agent">专家 Agent 主导评审（完整评审流程，可给一票否决）</option>
+        </select>
+        <div class="tip"><b>两种模式的差别是真实的</b>：<br>
+          · <b>维度复核（hybrid）</b>：提示词更短，会把规则引擎的当前分一起给模型，要求「只在原文有明确证据时才修正，证据不足就维持原分」；<b>没有否决权</b>，模型即使提出否决也只转人工判定。<br>
+          · <b>专家 Agent（agent）</b>：由「生涯规划 AI 质量评测官」完整角色提示驱动，按八步评审流程判断（重建会话 → 意图 → 准确性 → 规划 → 沟通 → 稳定性 → 否决检查 → 定档），可给出否决结论（仍受「否决必须有对应维度低分支撑」的一致性约束）。<br>
+          两种模式注入的金标准案例相同，都是按当前会话场景检索。</div>
+      </div>
+      <div class="form-row" style="margin-top:4px">
+        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="aiAuto" checked> 主评测自动调用大模型做语义复评（关闭则只用本地规则）</label>
+        <div class="tip">默认开启：每次「开始自动评测 / 重新评测」都会先出规则预评分，再由模型按当前体系重打分；失败的行保留规则分。</div>
+      </div>
+      <div class="reason-box" id="aiLastRun" style="border-left-color:var(--primary)">
+         尚未运行过 AI 复评。保存后会自动按当前体系重跑一次。
+      </div>
+      <div class="reason-box">
+        规则引擎负责全量快速预评分；AI 会按当前体系重新打分并**覆盖**对应会话的维度分与标签，覆盖过程写入复核留痕，可逐条回退。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btnAiCancel">取消</button>
+      <button class="btn btn-primary" id="btnAiRun">保存配置并重新评测</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="modalGold">
+  <div class="modal" style="max-width:760px">
+    <div class="modal-head"><h3>新增金标准案例</h3><button class="btn btn-sm btn-ghost" id="btnGoldClose" style="margin-left:auto">关闭</button></div>
+    <div class="modal-body" id="goldForm"></div>
+    <div class="modal-foot">
+      <button class="btn" id="btnGoldCancel">取消</button>
+      <button class="btn btn-primary" id="btnGoldSave">保存到金标准库</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="modalReview">
+  <div class="modal" style="max-width:900px">
+    <div class="modal-head"><h3>导入人工复核表</h3><button class="btn btn-sm btn-ghost" id="btnReviewClose" style="margin-left:auto">关闭</button></div>
+    <div class="modal-body" id="reviewPreview"></div>
+    <div class="modal-foot">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);margin-right:auto">
+        <input type="checkbox" id="reviewOperatorSame" checked> 复核人统一填
+        <input class="operator-input" id="reviewOperator" placeholder="复核人姓名" style="width:130px">
+      </label>
+      <button class="btn" id="btnReviewCancel">取消</button>
+      <button class="btn btn-primary" id="btnReviewApply">确认复核并写入留痕</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="assets/xlsx.full.min.js?v=20261208q"></script>
+<script src="assets/sessions.js?v=20261208q"></script>
+<script src="assets/engine.js?v=20261208q"></script>
+<script src="assets/standard.js?v=20261208q"></script>
+<script src="assets/sample.js?v=20261208q"></script>
+<script src="assets/golden-v21.js?v=20261208q"></script>
+<script src="assets/golden.js?v=20261208q"></script>
+<script src="assets/app.js?v=20261208q"></script>
+</body>
+</html>
