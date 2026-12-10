@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>e生涯 · 自动化评测平台 2.0</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/styles.css?v=20261210e">
+<link rel="stylesheet" href="assets/styles.css?v=20261210f">
 </head>
 <body>
 
@@ -49,6 +49,7 @@
   <button class="btn btn-sm btn-ghost" id="btnBatchNew">新建批次</button>
   <button class="btn btn-sm btn-ghost" id="btnBatchExport">导出本批</button>
   <button class="btn btn-sm btn-ghost" id="btnBatchArchive">归档批次文件</button>
+  <button class="btn btn-sm btn-ghost" id="btnShareSnap" title="打包全部批次为分享快照，上传到站点后其他人打开链接即可看到">生成分享数据</button>
   <label class="btn btn-sm btn-ghost" style="cursor:pointer;margin:0">导入批次文件
     <input type="file" id="batchFile" accept=".json" hidden>
   </label>
@@ -664,13 +665,13 @@
 
 <div class="toast" id="toast"></div>
     <!-- xlsx（881KB）改为按需加载：仅在导入 .xlsx 时才拉，避免拖慢首屏 -->
-<script src="assets/sessions.js?v=20261210e"></script>
-<script src="assets/engine.js?v=20261210e"></script>
-<script src="assets/standard.js?v=20261210e"></script>
-<script src="assets/sample.js?v=20261210e"></script>
+<script src="assets/sessions.js?v=20261210f"></script>
+<script src="assets/engine.js?v=20261210f"></script>
+<script src="assets/standard.js?v=20261210f"></script>
+<script src="assets/sample.js?v=20261210f"></script>
     <!-- golden-v21（90 条基准，约 320KB）改为按需加载：评测 / 标准页时才拉 -->
-<script src="assets/corrections.js?v=20261210e"></script>
-<script src="assets/golden.js?v=20261210e"></script>
-<script src="assets/app.js?v=20261210e"></script>
+<script src="assets/corrections.js?v=20261210f"></script>
+<script src="assets/golden.js?v=20261210f"></script>
+<script src="assets/app.js?v=20261210f"></script>
 </body>
 </html>
