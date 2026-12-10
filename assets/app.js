@@ -91,7 +91,13 @@
     if (name === 'review') renderReview();
     if (name === 'rubric') renderRubricEditor();
     if (name === 'standard') renderStandard();
-    if (name === 'rules') { renderRules(); renderCorrPanel(); }
+    if (name === 'rules') {
+      if (!window.ECGOLDEN_V21) {
+        /* 先渲染现有内容，金标准库到位后再补一次，不阻塞页面 */
+        loadGoldenV21().then((ok) => { if (ok) { renderRules(); renderCorrPanel(); } });
+      }
+      renderRules(); renderCorrPanel();
+    }
   }
 
   /* ============ 评测体系版本 ============ */
@@ -1214,9 +1220,48 @@
   }
 
   /* ============ 执行评测 ============ */
+  /**
+   * 金标准基准库（golden-v21，90 条 ≈320KB）按需加载。
+   * 首屏不拉它——它只在「评测」和「评测标准页」时才需要，
+   * 线上网络慢时同步加载会把整个页面拖住（这就是"一直加载"的另一半原因）。
+   */
+  let goldenLoading = null;
+  function loadGoldenV21(timeoutMs) {
+    if (window.ECGOLDEN_V21) return Promise.resolve(true);
+    if (goldenLoading) return goldenLoading;
+    goldenLoading = new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = (typeof window.__GOLDEN_V21_DATA === 'string' && window.__GOLDEN_V21_DATA)
+        ? window.__GOLDEN_V21_DATA
+        : 'assets/golden-v21.js?v=20261210c';
+      script.async = true;
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (!ok) goldenLoading = null;
+        else {
+          try {
+            if (window.ECGoldenStore && window.ECGoldenStore.refreshExtraCases) {
+              window.ECGoldenStore.refreshExtraCases();
+            }
+          } catch (e) { /* 刷新失败不影响主流程 */ }
+        }
+        resolve(ok);
+      };
+      script.onload = () => finish(!!window.ECGOLDEN_V21);
+      script.onerror = () => finish(false);
+      setTimeout(() => finish(!!window.ECGOLDEN_V21), timeoutMs || 45000);
+      document.head.appendChild(script);
+    });
+    return goldenLoading;
+  }
+
   async function runEvaluation() {
     const m = state.mapping;
     if (!m.transcript) { toast('请先映射「对话记录」列'); return; }
+    /* 评测要用金标准做先例注入，这里确保已加载（首屏不再拉） */
+    if (!window.ECGOLDEN_V21) await loadGoldenV21(45000);
     const total = state.rawRows.length;
     $('#progressWrap').style.display = '';
     $('#btnRun').disabled = true;
