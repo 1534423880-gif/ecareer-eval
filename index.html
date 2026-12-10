@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>e生涯 · 自动化评测平台 2.0</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="assets/styles.css?v=20261208q">
+<link rel="stylesheet" href="assets/styles.css?v=20261210a">
 </head>
 <body>
 
@@ -522,7 +522,22 @@
       </div>
     </div>
 
-  </section>
+  
+    <div class="panel" style="margin-bottom:14px;border-left:3px solid var(--violet)">
+      <div class="panel-head">
+        <div class="panel-title">人工纠偏样本库 <span class="badge gray" id="corrStat">0 条</span></div>
+        <div class="panel-desc">人工复核时改过的判定会自动沉淀：AI 复评时按场景注入，改一次学一次（跨批次累积）</div>
+      </div>
+      <div class="panel-body">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px">
+          <button class="btn btn-sm btn-ghost" id="btnCorrExport">导出样本</button>
+          <button class="btn btn-sm btn-ghost" id="btnCorrClear">清空样本</button>
+          <span class="panel-desc" id="corrHint" style="margin-left:auto"></span>
+        </div>
+        <div id="corrList"></div>
+      </div>
+    </div>
+</section>
 </main>
 
 <!-- 抽屉 -->
@@ -648,13 +663,14 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="assets/xlsx.full.min.js?v=20261208q"></script>
-<script src="assets/sessions.js?v=20261208q"></script>
-<script src="assets/engine.js?v=20261208q"></script>
-<script src="assets/standard.js?v=20261208q"></script>
-<script src="assets/sample.js?v=20261208q"></script>
-<script src="assets/golden-v21.js?v=20261208q"></script>
-<script src="assets/golden.js?v=20261208q"></script>
-<script src="assets/app.js?v=20261208q"></script>
+<script src="assets/xlsx.full.min.js?v=20261210a"></script>
+<script src="assets/sessions.js?v=20261210a"></script>
+<script src="assets/engine.js?v=20261210a"></script>
+<script src="assets/standard.js?v=20261210a"></script>
+<script src="assets/sample.js?v=20261210a"></script>
+<script src="assets/golden-v21.js?v=20261210a"></script>
+<script src="assets/corrections.js?v=20261210a"></script>
+<script src="assets/golden.js?v=20261210a"></script>
+<script src="assets/app.js?v=20261210a"></script>
 </body>
 </html>
