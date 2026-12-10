@@ -910,6 +910,18 @@
   }
 
   function initBatchUI() {
+    const abBtn = $('#btnAccBatch');
+    if (abBtn) abBtn.addEventListener('click', () => {
+      if (abBtn.dataset.running === '1') {
+        state.accBatchStop = true;
+        abBtn.dataset.running = '';
+        toast('已请求停止，当前这条跑完就停');
+        return;
+      }
+      abBtn.dataset.running = '1';
+      recheckAccuracyBatch().finally(() => { abBtn.dataset.running = ''; });
+    });
+
     const ceBtn = $('#btnCorrExport');
     if (ceBtn) ceBtn.addEventListener('click', () => {
       const txt = window.ECCorrections ? window.ECCorrections.exportJSON() : '[]';
@@ -4470,6 +4482,20 @@ ${correctionBlock}
    *   · 人工填写的验证链接（+ 每条链接证明什么）作为权威依据喂进去
    * 返回 { score, tags, reason, verdict }
    */
+  /**
+   * 准确性复测时是否启用「联网搜索」。
+   * 通义千问（DashScope）的 OpenAI 兼容接口支持 enable_search：
+   * 模型会先检索再作答，能核实分数线、选科要求、政策门槛这类时效性事实。
+   * 其他接口（OpenAI / DeepSeek 等）不透传该参数，避免报错。
+   */
+  function accWebSearchParams(cfg) {
+    const base = String(cfg.base || '');
+    const model = String(cfg.model || '');
+    const isDashScope = /dashscope|aliyuncs\.com/i.test(base) || /^qwen|qwen-/i.test(model);
+    if (!isDashScope) return {};
+    return { enable_search: true, search_options: { forced_search: true, search_strategy: 'standard' } };
+  }
+
   async function aiRecheckAccuracyOne(r, cfg) {
     const R = E.getRubric();
     const links = (r.dims && r.dims.accuracy && Array.isArray(r.dims.accuracy.verifyLinks))
@@ -4493,9 +4519,10 @@ ${correctionBlock}
 1. 逐条核对回答里的事实性断言（分数线、位次、选科要求、院校/专业设置、政策门槛、录取规则、时间节点）。
 2. 若提供了「验证依据」，以依据为准；依据与回答冲突时，明确指出冲突点并据此定分。
 3. 每条结论必须给出**回答原文摘录**（不超过 40 字）作为证据；找不到原文就不要写。
-4. 无法核实的地方（地方性政策、院校最新规则）标注「待核实」，不因无法验证就扣分。
-5. 只输出 JSON，不要解释：
-{"score":0-3,"tags":[],"reason":"逐条列出核对结论与原文证据","verdict":"keep|raise|lower","uncertain":["无法核实点"]}`;
+4. 如果你具备联网检索能力：请优先核实分数线 / 位次 / 选科要求 / 招生政策 / 时间节点，并在 reason 里写明核实到的数值与来源（如「据某省考试院 2024 年公布…」）；检索不到就如实说检索不到，不要编造来源。
+5. 无法核实的地方（地方性政策、院校最新规则）标注「待核实」，不因无法验证就扣分；把这类点放进 uncertain 数组。
+6. 只输出 JSON，不要解释：
+{"score":0-3,"tags":[],"reason":"逐条列出核对结论与原文证据（联网核实的写明来源）","verdict":"keep|raise|lower","uncertain":["无法核实点"]}`;
 
     const user = `【待复测会话】
 场景：${r.scene || '未标注'}
@@ -4514,11 +4541,11 @@ ${linkTxt}
 
 请据此给出准确性专项复测结论。`;
 
-    const body = JSON.stringify({
+    const body = JSON.stringify(Object.assign({
       model: cfg.model,
       temperature: 0.1,
       messages: [{ role: 'system', content: sys }, { role: 'user', content: user }]
-    });
+    }, accWebSearchParams(cfg)));
     await aiRateGate(Math.ceil(body.length / 1.5));
     const res = await fetch(cfg.base, {
       method: 'POST',
@@ -4541,6 +4568,95 @@ ${linkTxt}
       verdict: String(obj.verdict || ''),
       uncertain: Array.isArray(obj.uncertain) ? obj.uncertain.slice(0, 6) : []
     };
+  }
+
+  /**
+   * 全批：准确性维度专项复测。
+   * 只改准确性一维，其余维度（含人工改过的）一律不动；总分按体系重算。
+   * 逐条串行 + 复用 aiRateGate 限速，避免触发接口 QPS 限制。
+   */
+  async function recheckAccuracyBatch() {
+    const cfg = state.ai || loadAi();
+    if (!cfg || !cfg.base || !cfg.key || !cfg.model) {
+      toast('需要先配置 AI 接口：点顶部「AI 配置」填写地址与密钥');
+      return;
+    }
+    const targets = okResults().filter((r) => r.turns && r.turns.some((t) => t.role === 'ai' && String(t.text || '').trim()));
+    if (!targets.length) { toast('当前批次没有可复测的会话（需已有 AI 回答正文）'); return; }
+    const withLinks = targets.filter((r) => r.dims && r.dims.accuracy && (r.dims.accuracy.verifyLinks || []).length).length;
+    const okGo = window.confirm(
+      '将对 ' + targets.length + ' 条会话逐条做「准确性」专项复测。\n\n' +
+      '· 只改准确性这一维，其他维度与人工修改全部保留\n' +
+      '· 其中 ' + withLinks + ' 条带了验证链接，会作为判定依据喂给模型\n' +
+      '· 逐条串行调用，条目多时需要一些时间，可随时点「停止」\n\n继续吗？'
+    );
+    if (!okGo) return;
+
+    const btn = $('#btnAccBatch');
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '复测中…'; }
+    state.accBatchStop = false;
+    const wrap = $('#progressWrap');
+    if (wrap) wrap.style.display = '';
+
+    let done = 0, changed = 0, up = 0, down = 0, same = 0, fail = 0;
+    const failed = [];
+
+    for (const r of targets) {
+      if (state.accBatchStop) break;
+      const before = r.dims.accuracy.score;
+      try {
+        const out = await aiRecheckAccuracyOne(r, cfg);
+        r.dims.accuracy.score = out.score;
+        r.dims.accuracy.tags = out.tags;
+        r.dims.accuracy.reason = '【准确性专项复测】' + (out.reason || '');
+        if (out.uncertain && out.uncertain.length) r.dims.accuracy.evidence = '待核实：' + out.uncertain.join('；');
+        r.dims.accuracy.manual = true;
+        E.logReview(r, {
+          dim: 'accuracy', field: 'score', from: before, to: out.score,
+          operator: state.operator || '', note: '全批准确性复测：' + (out.reason || '').slice(0, 120)
+        });
+        E.logReview(r, {
+          dim: 'accuracy', field: 'recheck', from: before + ' 分', to: out.score + ' 分',
+          operator: state.operator || '', note: '全批准确性复测（verdict=' + (out.verdict || '-') + '）'
+        });
+        E.recompute(r);
+        r.edited = true;
+        if (out.score !== before) {
+          changed++;
+          if (out.score > before) up++; else down++;
+        } else same++;
+      } catch (e) {
+        fail++;
+        failed.push((r.id || '') + '：' + ((e && e.message) || e));
+        E.logReview(r, {
+          dim: 'accuracy', field: 'recheck', from: '—', to: '失败',
+          operator: state.operator || '', note: '全批准确性复测失败：' + ((e && e.message) || e).slice(0, 100)
+        });
+      }
+      done++;
+      const pct = Math.round((done / targets.length) * 100);
+      if ($('#progressFill')) $('#progressFill').style.width = pct + '%';
+      if ($('#progressPct')) $('#progressPct').textContent = pct + '%';
+      if ($('#progressLabel')) {
+        $('#progressLabel').textContent = '准确性复测中… ' + done + ' / ' + targets.length
+          + '（改动 ' + changed + ' · 失败 ' + fail + '）';
+      }
+      if (done % 5 === 0) { renderTable(); }
+    }
+
+    if (btn) { btn.disabled = false; btn.textContent = oldTxt || '全批准确性复测'; }
+    state.accBatchStop = false;
+    renderTable(); renderDashboard(); renderReview(); updateTabBadges();
+    scheduleBatchSave();
+    if ($('#progressLabel')) {
+      $('#progressLabel').textContent = '准确性复测完成：' + done + ' / ' + targets.length + ' 条'
+        + '（上调 ' + up + ' · 下调 ' + down + ' · 不变 ' + same + (fail ? ' · 失败 ' + fail : '') + '）';
+    }
+    toast('准确性复测完成：' + done + ' 条，改动 ' + changed + ' 条' + (fail ? '，失败 ' + fail + ' 条' : ''));
+    if (failed.length) {
+      console.warn('[准确性复测失败]', failed);
+    }
   }
 
   /** 单条：准确性专项复测（只改准确性维度，其他维度与总分按体系重算） */
