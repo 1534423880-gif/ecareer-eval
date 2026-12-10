@@ -296,9 +296,45 @@
     try { return JSON.stringify(v); } catch (e) { return String(v); }
   }
 
-  function ingestExcel(file) {
+  /**
+   * Excel 解析库（881KB）按需加载。
+   * 同步 script 会让首屏一直等这个大文件——线上网络慢时浏览器就一直在转圈。
+   * 这里改成「第一次要解析 .xlsx 时才拉」，Promise 缓存，失败可重试。
+   */
+  let xlsxLoading = null;
+  function loadXlsx(timeoutMs) {
+    if (window.XLSX) return Promise.resolve(true);
+    if (xlsxLoading) return xlsxLoading;
+    xlsxLoading = new Promise((resolve) => {
+      const script = document.createElement('script');
+      /* 单文件分享版会注入 window.__XLSX_DATA_URI（把库内联成 data URI），
+         这样双击打开也能解析 Excel；普通部署则走相对路径。 */
+      script.src = (typeof window.__XLSX_DATA_URI === 'string' && window.__XLSX_DATA_URI)
+        ? window.__XLSX_DATA_URI
+        : 'assets/xlsx.full.min.js?v=20261210a';
+      script.async = true;
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (!ok) xlsxLoading = null;   /* 失败后允许重试 */
+        resolve(ok);
+      };
+      script.onload = () => finish(!!window.XLSX);
+      script.onerror = () => finish(false);
+      setTimeout(() => finish(!!window.XLSX), timeoutMs || 45000);
+      document.head.appendChild(script);
+    });
+    return xlsxLoading;
+  }
+
+  async function ingestExcel(file) {
+    const ready = await loadXlsx(60000);
     const XLSX = window.XLSX;
-    if (!XLSX) { toast('Excel 解析库未加载，请刷新页面后重试'); return; }
+    if (!ready || !XLSX) {
+      toast('Excel 解析库加载失败（网络较慢或无法访问 CDN）：可把文件另存为 CSV 后导入');
+      return;
+    }
     const reader = new FileReader();
     reader.onerror = () => toast('文件读取失败：' + (reader.error && reader.error.message || '未知错误'));
     reader.onload = () => {
@@ -2975,8 +3011,15 @@
     pendingReview = null;
   }
 
-  function openReviewCsv(file) {
+  async function openReviewCsv(file) {
     if (!state.results.some((r) => r.ok)) { toast('请先导入并评测数据，再导入人工复核表'); return; }
+    if (/\.(xlsx|xls)$/i.test(file.name) && !window.XLSX) {
+      const okLoad = await loadXlsx(60000);
+      if (!okLoad || !window.XLSX) {
+        toast('Excel 解析库加载失败：请另存为 CSV 后再导入复核表');
+        return;
+      }
+    }
     const reader = new FileReader();
     reader.onerror = () => toast('文件读取失败');
     reader.onload = () => {
