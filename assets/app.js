@@ -1179,6 +1179,27 @@
     reader.onload = async () => {
       try {
         const b = JSON.parse(reader.result);
+        /* 分享快照：一次导入多个批次（别人发给你的 share-snapshot.json） */
+        if (b && b.kind === 'ecareer-share' && Array.isArray(b.batches)) {
+          let n = 0;
+          for (const x of b.batches) {
+            if (!x || !Array.isArray(x.rawRows)) continue;
+            x.id = x.id || newBatchId();
+            x.shared = true;
+            x.sharedAt = b.exportedAt || '';
+            x.sharedBy = b.by || '';
+            await BatchStore.put(x);
+            n++;
+          }
+          if (!n) throw new Error('分享快照里没有可用批次');
+          store.set(SHARE_APPLIED_KEY, b.exportedAt || new Date().toISOString());
+          await refreshBatchList(b.batches[0].id);
+          await loadBatch(b.batches[0].id);
+          const be2 = BatchStore.backend === 'idb' ? 'IndexedDB' : 'localStorage（容量有限）';
+          setBatchHint('已导入分享数据（' + n + ' 个批次 · 分享于 ' + (b.exportedAt || '') + '）· 存储：' + be2);
+          toast('已导入分享数据：' + n + ' 个批次');
+          return;
+        }
         if (!b || !Array.isArray(b.rawRows)) throw new Error('不是有效的批次文件');
         b.id = b.id || newBatchId();
         b.updatedAt = Date.now();
