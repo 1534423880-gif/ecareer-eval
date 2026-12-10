@@ -271,6 +271,17 @@
     state.lastImport = { kind: 'text', text: text };
     const rgr = $('#btnReGroup'); if (rgr) rgr.disabled = false;
     const headers = rows[0].map((h, i) => String(h).trim() || ('列' + (i + 1)));
+    /* 拖进来的可能是平台导出的「评测结果表」（28 列）：
+       它没有对话正文，不能当原始数据表用；若当前已有批次，就按「人工复核结果」合并进来。 */
+    if (isResultTableHeaders(headers)) {
+      if (!state.results.some((r) => r.ok)) {
+        toast('这是「评测结果表」：只含分数与备注，没有对话原文，无法单独重建批次。请先导入原始数据表并评测，再把这张表拖进来合并分数。');
+        return;
+      }
+      toast('检测到评测结果表，按「人工复核结果」导入');
+      applyReviewTableText(text);
+      return;
+    }
     /* CSV / 粘贴没有底色，会话边界只能靠「关键列非空」判定；
        若关键列全有值（每行一个会话），applySessions 会自动退化为不分组。 */
     const list = rows.slice(1).map((r, i) => ({
@@ -533,6 +544,23 @@
     const XLSX = window.XLSX;
     const ws = wb.Sheets[sheetName];
     if (!ws) { toast('工作表「' + sheetName + '」为空'); return; }
+
+    /* 如果这张表是平台导出的「评测结果表」（28 列），别当原始数据表处理：
+       它没有对话正文，无法重建批次；有当前批次时就按「人工复核结果」合并分数。 */
+    try {
+      const csvProbe = XLSX.utils.sheet_to_csv(ws, { raw: false });
+      const headLine = (csvProbe.split('\n')[0] || '');
+      const heads = headLine.split(',').map((x) => x.replace(/^"|"$/g, '').trim());
+      if (isResultTableHeaders(heads)) {
+        if (!state.results.some((r) => r.ok)) {
+          toast('这是「评测结果表」：只含分数与备注，没有对话原文，无法单独重建批次。请先导入原始数据表并评测，再把这张表拖进来合并分数。');
+          return;
+        }
+        toast('检测到评测结果表，按「人工复核结果」导入');
+        applyReviewTableText(csvProbe);
+        return;
+      }
+    } catch (e) { /* 探测失败就按原始数据表继续 */ }
     /* 记住本次来源，供「重新归并」按钮复用（改识别方式不必重新选文件） */
     state.lastImport = { kind: 'excel', wb: wb, sheetName: sheetName, allSheets: allSheets, fileName: fileName };
     const rgr = $('#btnReGroup'); if (rgr) rgr.disabled = false;
@@ -2976,6 +3004,16 @@
           else if (cand.length > 1) { ambiguous.push({ row: ri + 2, sid, q, n: cand.length }); return; }
         }
       }
+      /* 兜底 2：平台导出的「评测结果表」（28 列）不含会话ID/首轮query，
+         但导出顺序 == 批次结果顺序，所以按行序对应即可。
+         注意：在 Excel 里排序/删行会打乱顺序，此时会匹配错位。 */
+      if (!matches.length && !sid && !q) {
+        const target = results[ri];
+        if (target && !used.has(target.id)) {
+          matches = [target];
+          how = '行序';
+        }
+      }
       if (!matches.length) { unmatched.push({ row: ri + 2, sid, q }); return; }
       if (matches.length > 1) {
         /* 多个候选：优先取未用过的 */
@@ -3068,6 +3106,34 @@
     pendingReview = null;
   }
 
+  /** 判断一张表是不是平台导出的「评测结果表」（28 列格式） */
+  function isResultTableHeaders(headers) {
+    const set = (headers || []).map((h) => String(h).trim());
+    const has = (x) => set.indexOf(x) >= 0;
+    return has('最终总分') && has('准确性打分') && has('稳定性打分') && has('一票否决');
+  }
+
+  /** 把「评测结果表」当作人工复核结果应用（内部复用，供文件导入与粘贴共用） */
+  function applyReviewTableText(text) {
+    try {
+      const parsed = parseReviewCsv(text);
+      const pl = buildReviewPlan(parsed);
+      if (!pl.plan.length) {
+        toast('表格里没有能匹配上的会话：请确认「对话衍生画像」或「首轮query」列存在且与本批数据对应');
+        return false;
+      }
+      pendingReview = pl;
+      renderReviewPreview(pl);
+      const op = $('#reviewOperator');
+      if (op && !op.value.trim()) op.value = state.operator || '人工复核';
+      $('#modalReview').classList.add('open');
+      return true;
+    } catch (e) {
+      toast('解析表格失败：' + ((e && e.message) || e));
+      return false;
+    }
+  }
+
   async function openReviewCsv(file) {
     if (!state.results.some((r) => r.ok)) { toast('请先导入并评测数据，再导入人工复核表'); return; }
     if (/\.(xlsx|xls)$/i.test(file.name) && !window.XLSX) {
@@ -3087,16 +3153,9 @@
           const ws = wb.Sheets[wb.SheetNames[0]];
           text = XLSX.utils.sheet_to_csv(ws, { raw: false });
         }
-        const parsed = parseReviewCsv(text);
-        const pl = buildReviewPlan(parsed);
-        if (!pl.plan.length) { toast('未匹配到任何结果，请检查 sid / 首轮query 列'); return; }
-        pendingReview = pl;
-        renderReviewPreview(pl);
-        const op = $('#reviewOperator');
-        if (op && !op.value.trim()) op.value = state.operator || '人工复核';
-        $('#modalReview').classList.add('open');
+        applyReviewTableText(text);
       } catch (e) {
-        toast('解析复核表失败：' + (e && e.message || e));
+        toast('解析复核表失败：' + ((e && e.message) || e));
       }
     };
     if (/\.(xlsx|xls)$/i.test(file.name)) reader.readAsArrayBuffer(file);
