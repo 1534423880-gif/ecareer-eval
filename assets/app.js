@@ -1039,6 +1039,7 @@
       exportResults();
     });
     on('#btnBatchArchive', 'click', () => exportBatchFile());
+    on('#btnShareSnap', 'click', () => exportShareSnapshot());
     on('#batchFile', 'change', (e) => { const f = e.target.files[0]; if (f) importBatchFile(f); e.target.value = ''; });
 
     const bn2 = $('#batchName');
@@ -1056,6 +1057,121 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
     toast('已导出批次文件（可长期归档，换机也能导入）');
+  }
+
+  /* ---------- 分享快照：把批次数据发到站点，别人打开链接即可看到 ---------- */
+
+  const SHARE_APPLIED_KEY = 'ecareer_share_applied';
+  const SHARE_PATHS = ['data/share-snapshot.json', 'share-snapshot.json'];
+
+  async function exportShareSnapshot() {
+    try {
+      const list = await BatchStore.list();
+      if (!list.length) { toast('当前没有可分享的批次'); return; }
+      /* 只保留必要字段，去掉体积大且无用的运行时信息 */
+      const batches = list.map((b) => ({
+        id: b.id,
+        name: b.name,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+        headers: b.headers,
+        rawRows: b.rawRows,
+        mapping: b.mapping,
+        results: b.results,
+        importMeta: b.importMeta,
+        preProfile: b.preProfile,
+        defects: b.defects,
+        rubricVersion: b.rubricVersion,
+        rubricStamp: b.rubricStamp,
+        stats: b.stats
+      }));
+      const pack = {
+        kind: 'ecareer-share',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        by: (state.operator || ''),
+        batches
+      };
+      const txt = JSON.stringify(pack);
+      const mb = (txt.length / 1048576).toFixed(2);
+      const blob = new Blob([txt], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'share-snapshot.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      toast('已生成分享快照（' + batches.length + ' 个批次 · 约 ' + mb + 'MB）。上传到站点的 data/ 目录后，其他人打开链接即可看到');
+    } catch (e) {
+      toast('生成分享快照失败：' + e.message);
+    }
+  }
+
+  async function fetchShareSnapshot() {
+    /* 依次尝试 data/ 与根目录；file:// 下 fetch 会失败，静默跳过 */
+    for (const p of SHARE_PATHS) {
+      try {
+        const r = await fetch(p, { cache: 'no-store' });
+        if (!r.ok) continue;
+        const pack = await r.json();
+        if (pack && pack.kind === 'ecareer-share' && Array.isArray(pack.batches)) return pack;
+      } catch (e) { /* 试下一个 */ }
+    }
+    return null;
+  }
+
+  async function applyShareSnapshot(pack) {
+    if (!pack || !pack.batches || !pack.batches.length) return null;
+    /* 移除上一版分享批次（只动分享来的，不碰用户自己的工作批次） */
+    try {
+      const old = await BatchStore.list();
+      for (const b of old) {
+        if (b && b.shared) await BatchStore.del(b.id);
+      }
+    } catch (e) { /* 忽略 */ }
+    for (const b of pack.batches) {
+      b.id = b.id || newBatchId();
+      b.shared = true;
+      b.sharedAt = pack.exportedAt || '';
+      b.sharedBy = pack.by || '';
+      try { await BatchStore.put(b); } catch (e) { console.warn('分享批次写入失败', e); }
+    }
+    store.set(SHARE_APPLIED_KEY, pack.exportedAt || new Date().toISOString());
+    await refreshBatchList();
+    return pack.batches[0].id;
+  }
+
+  /* 启动后异步检查云端分享快照：远端有更新才载入，避免重复拉取与覆盖 */
+  async function autoLoadShareSnapshot() {
+    const pack = await fetchShareSnapshot();
+    if (!pack) return;
+    const applied = store.get(SHARE_APPLIED_KEY) || '';
+    const hasOwn = (await BatchStore.list()).some((b) => b && !b.shared);
+    if (pack.exportedAt && applied && pack.exportedAt <= applied) {
+      if (!state.headers.length && !hasOwn) await openLatestShared();
+      return;
+    }
+    const firstId = await applyShareSnapshot(pack);
+    const be = BatchStore.backend === 'idb' ? 'IndexedDB' : 'localStorage（容量有限）';
+    if (firstId) {
+      const hasOwn2 = (await BatchStore.list()).some((b) => b && !b.shared);
+      if (!hasOwn2) {
+        await loadBatch(firstId);
+        setBatchHint('已载入分享数据（' + pack.batches.length + ' 个批次 · 分享于 ' + (pack.exportedAt || '') + '）· 存储：' + be);
+        toast('已载入分享数据：' + pack.batches.length + ' 个批次，可直接查看看板与明细');
+      } else {
+        setBatchHint('分享数据已更新（' + pack.batches.length + ' 个批次），可在批次下拉里切换 · 存储：' + be);
+      }
+    }
+  }
+
+  async function openLatestShared() {
+    const arr = (await BatchStore.list()).filter((b) => b && b.shared);
+    if (!arr.length) return false;
+    const be = BatchStore.backend === 'idb' ? 'IndexedDB' : 'localStorage（容量有限）';
+    await loadBatch(arr[0].id);
+    setBatchHint('已载入分享数据（' + arr.length + ' 个批次）· 存储：' + be);
+    return true;
   }
 
   function importBatchFile(file) {
@@ -1093,6 +1209,8 @@
         const bn = $('#batchName'); if (bn) bn.value = state_batch.name;
         setBatchHint('还没有历史批次，导入数据后会自动保存 · 存储：' + be);
       }
+      /* 启动后异步检查站点上是否有更新的分享快照（不阻塞首屏） */
+      setTimeout(() => { autoLoadShareSnapshot().catch(() => {}); }, 1500);
     } catch (e) {
       setBatchHint('批次存储不可用（' + e.message + '），本次数据仅保存在内存');
     }
