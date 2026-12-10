@@ -253,12 +253,24 @@
 
   /* 《评测数据表 v2.1-1031》全量 90 条（54 正面满分 + 36 失分）：
      作为内置基准一并参与评测提示，不写入 localStorage（不占存储、清空自定义也不会丢） */
-  const EXTRA_CASES = ((global.ECGOLDEN_V21 && global.ECGOLDEN_V21.cases) || []).filter((c) => c && c.enabled !== false);
+  /* V21 的 90 条基准（约 320KB）默认**延迟加载**：首屏不拉，进评测 / 看标准页时再拉，
+     避免线上网络慢时把整个页面拖住。数据到位后调用 refreshExtraCases() 重算。 */
+  let EXTRA_CASES = ((global.ECGOLDEN_V21 && global.ECGOLDEN_V21.cases) || []).filter((c) => c && c.enabled !== false);
   /* 人工复核范例库（线上真实对话 + 机评→人工分歧）：单独存放，不并入普通金标准，
      由提示词单独开通道注入，避免被 30 条上限里的满分样本淹没。 */
   const REVIEW_CASES = ((global.ECGOLDEN_REVIEW && global.ECGOLDEN_REVIEW.cases) || [])
     .filter((c) => c && c.enabled !== false);
-  const BUILTIN_CASES = uniqByKey(CASES.concat(EXTRA_CASES));
+  let BUILTIN_CASES = uniqByKey(CASES.concat(EXTRA_CASES));
+
+  /** V21 数据（延迟）到位后重算内置集合 */
+  function refreshExtraCases() {
+    EXTRA_CASES = ((global.ECGOLDEN_V21 && global.ECGOLDEN_V21.cases) || []).filter((c) => c && c.enabled !== false);
+    BUILTIN_CASES = uniqByKey(CASES.concat(EXTRA_CASES));
+    store.EXTRA_CASES = EXTRA_CASES;
+    store.BUILTIN_CASES = BUILTIN_CASES;
+    store.V21_META = (global.ECGOLDEN_V21 && global.ECGOLDEN_V21.meta) || null;
+    return EXTRA_CASES.length;
+  }
 
   const store = {
     get() {
@@ -274,6 +286,8 @@
     },
     /* 人工复核范例（机评→人工对照），供提示词单独检索注入 */
     reviewCases() { return REVIEW_CASES; },
+    /* V21（延迟加载）到位后重算内置集合，页面据此刷新统计 */
+    refreshExtraCases,
     /* 库健康度自检：把「重复 / 无判定要点 / 无回答正文 / 无会话目标」摊开给用户看，
        避免又出现「以为在生效、其实注入了 21 条空壳」的情况 */
     health() {
@@ -385,7 +399,7 @@
       note: '案例总分为默认体系 2.0 下的历史标注，仅作判定尺度；最终总分必须按当前体系公式重算。'
     },
     DIM_ORDER, DIM_LABEL, HARD_RULES, CRITERIA, PROCESS_VALUES, CASES, TAG_EXAMPLES,
-    BUILTIN_CASES, EXTRA_CASES, REVIEW_CASES,
+    BUILTIN_CASES, EXTRA_CASES, REVIEW_CASES, refreshExtraCases,
     V21_META: (global.ECGOLDEN_V21 && global.ECGOLDEN_V21.meta) || null,
     REVIEW_META: (global.ECGOLDEN_REVIEW && global.ECGOLDEN_REVIEW.meta) || null
   };
