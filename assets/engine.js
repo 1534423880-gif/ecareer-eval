@@ -1653,6 +1653,14 @@
     const parts = [];
     const mn = manualNoteOf(r);
     if (mn) parts.push('【人工复核备注】' + mn);
+    /* 准确性维度的验证链接单独列出：这是可追溯的证据链，比一句「查过了」有用 */
+    const accLinks = (r.dims && r.dims.accuracy && Array.isArray(r.dims.accuracy.verifyLinks))
+      ? r.dims.accuracy.verifyLinks.filter((x) => x && x.url) : [];
+    if (accLinks.length) {
+      parts.push('【准确性验证依据】' + accLinks.map((x, i) =>
+        (i + 1) + '. ' + String(x.url).trim() + (x.note ? '（' + String(x.note).trim() + '）' : '')
+      ).join('；'));
+    }
     const dimNotes = DIM_ORDER.filter((k) => {
       const d = r.dims && r.dims[k];
       const v = d && typeof d.noteManual === 'string' ? d.noteManual.trim() : '';
@@ -1663,8 +1671,15 @@
     return parts.filter(Boolean).join('\n');
   }
 
-  /** 追加一条复核记录（不覆盖基线） */
+  /** 追加一条复核记录（不覆盖基线）。
+   *  同时把这次人工修改喂给纠偏样本库（window.ECCorrections），
+   *  下次 AI 复评时按场景注入，形成"人工改一次、模型学一次"的闭环。 */
   function logReview(r, entry) {
+    try {
+      if (typeof window !== 'undefined' && window.ECCorrections && window.ECCorrections.learn) {
+        window.ECCorrections.learn(r, entry);
+      }
+    } catch (e) { /* 学习失败不能影响留痕 */ }
     if (!r.reviewLog) r.reviewLog = [];
     r.reviewLog.push(Object.assign({
       ts: new Date().toISOString(),
