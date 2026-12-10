@@ -91,7 +91,7 @@
     if (name === 'review') renderReview();
     if (name === 'rubric') renderRubricEditor();
     if (name === 'standard') renderStandard();
-    if (name === 'rules') renderRules();
+    if (name === 'rules') { renderRules(); renderCorrPanel(); }
   }
 
   /* ============ 评测体系版本 ============ */
@@ -868,6 +868,26 @@
   }
 
   function initBatchUI() {
+    const ceBtn = $('#btnCorrExport');
+    if (ceBtn) ceBtn.addEventListener('click', () => {
+      const txt = window.ECCorrections ? window.ECCorrections.exportJSON() : '[]';
+      const blob = new Blob([txt], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '纠偏样本库_' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      toast('已导出纠偏样本');
+    });
+    const ccBtn = $('#btnCorrClear');
+    if (ccBtn) ccBtn.addEventListener('click', () => {
+      const n = window.ECCorrections ? window.ECCorrections.all().length : 0;
+      if (!n) { toast('纠偏样本库本来就是空的'); return; }
+      if (!window.confirm('清空全部 ' + n + ' 条纠偏样本？AI 复评将不再参考任何人工修改记录（金标准库不受影响）。')) return;
+      window.ECCorrections.clear();
+      renderCorrPanel();
+      toast('已清空纠偏样本库');
+    });
+
     const rsBtn = $('#btnRecountStability');
     if (rsBtn) rsBtn.addEventListener('click', recountStability);
     const cnBtn = $('#btnCleanNotes');
@@ -1704,6 +1724,37 @@
       const manualLine = changed && lastManual
         ? `<div class="reason-box" style="border-left-color:var(--amber);color:#8a5a00">人工复核：${lastManual.from} → ${lastManual.to} 分　${esc(lastManual.operator || '复核员')}　${esc(fmtTime(lastManual.ts))}${lastManual.note ? '　备注：' + esc(lastManual.note) : ''}</div>`
         : '';
+      /* 准确性专项：验证链接（可追溯证据）+ 单维度复测入口 */
+      const isAcc = k === 'accuracy';
+      const accLinks = (isAcc && Array.isArray(dim.verifyLinks)) ? dim.verifyLinks : [];
+      const rechecks = isAcc ? (r.reviewLog || []).filter((l) => l.dim === 'accuracy' && l.field === 'recheck') : [];
+      const lastRecheck = rechecks.length ? rechecks[rechecks.length - 1] : null;
+      const accBlock = isAcc ? `
+        <div class="acc-spec">
+          <div class="acc-spec-head">
+            <b>验证依据</b>
+            <span class="panel-desc">记录你核对事实时用的官方链接（政策文件、院校招生页、分数线公告），构成可追溯证据链</span>
+          </div>
+          ${accLinks.length ? `<div class="acc-links">${accLinks.map((l, i) => `
+            <div class="acc-link">
+              <span class="acc-link-idx">${i + 1}</span>
+              <div style="min-width:0;flex:1">
+                <a href="${esc(l.url)}" target="_blank" rel="noopener" class="acc-link-url">${esc(l.url)}</a>
+                ${l.note ? `<div class="acc-link-note">${esc(l.note)}</div>` : ''}
+              </div>
+              <button class="btn btn-xs btn-ghost btn-del-link" data-idx="${i}">删除</button>
+            </div>`).join('')}</div>` : '<div class="panel-desc" style="padding:2px 0 6px">还没有记录验证链接</div>'}
+          <div class="acc-link-form">
+            <input class="txt-input" id="accLinkUrl" placeholder="https:// 官方链接（如教育部选科指引、院校招生章程、省考试院分数线）" style="flex:1.2">
+            <input class="txt-input" id="accLinkNote" placeholder="这条链接证明什么（如：物理+化学可报 96% 专业）" style="flex:1">
+            <button class="btn btn-sm" id="btnAddAccLink">添加</button>
+          </div>
+          <div class="acc-recheck-row">
+            <button class="btn btn-sm btn-ghost" id="btnRecheckAcc" title="只重新评「准确性」这一维：带上你填的验证依据，让模型专注核对事实">准确性专项复测</button>
+            ${lastRecheck ? `<span class="panel-desc">上次复测：${esc(fmtTime(lastRecheck.ts))}　${esc(lastRecheck.from)} → ${esc(lastRecheck.to)} 分</span>` : '<span class="panel-desc">复测只改准确性这一维，其他维度与总分按规则重算</span>'}
+          </div>
+        </div>` : '';
+
       const mn = typeof dim.noteManual === 'string' ? dim.noteManual : '';
       const mnSuspect = suspectDimNote(r, k);
       const hasMn = !!mn.trim() && !mnSuspect;
@@ -1726,6 +1777,7 @@
         </div>
         <textarea class="txt-input dim-note-input" data-dim="${k}" rows="3" style="display:none;margin-top:6px" placeholder="填写人工复核备注（会写入复核留痕，导出到「评测备注」列）">${esc(mn)}</textarea>
         ${dim.evidence ? `<div class="ev-box">${esc(dim.evidence)}</div>` : ''}
+        ${accBlock}
       </div>`;
     }).join('');
 
@@ -1955,6 +2007,43 @@
         : '废弃后保留数据，但不计入看板统计与导出（适合不值得评测的脏数据）';
       exBtn.classList.toggle('restore', !!r.excluded);
     }
+
+    /* 准确性专项：验证链接增删 + 单维复测 */
+    const addLink = $('#btnAddAccLink');
+    if (addLink) addLink.addEventListener('click', () => {
+      const url = ($('#accLinkUrl') ? $('#accLinkUrl').value : '').trim();
+      const note = ($('#accLinkNote') ? $('#accLinkNote').value : '').trim();
+      if (!/^https?:\/\//i.test(url)) { toast('请填写以 http:// 或 https:// 开头的链接'); return; }
+      if (!Array.isArray(r.dims.accuracy.verifyLinks)) r.dims.accuracy.verifyLinks = [];
+      if (r.dims.accuracy.verifyLinks.some((x) => x.url === url)) { toast('这条链接已经加过了'); return; }
+      r.dims.accuracy.verifyLinks.push({
+        url: url, note: note, addedAt: new Date().toISOString(), by: state.operator || ''
+      });
+      r.edited = true;
+      E.logReview(r, {
+        dim: 'accuracy', field: 'link', from: '', to: url + (note ? '（' + note + '）' : ''),
+        operator: state.operator || '', note: '添加准确性验证依据'
+      });
+      afterChange();
+      scheduleBatchSave();
+      toast('已记录验证依据');
+    });
+    $$('#drawerBody .btn-del-link').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.idx);
+      const links = r.dims.accuracy.verifyLinks || [];
+      const gone = links[i];
+      if (!gone) return;
+      links.splice(i, 1);
+      r.edited = true;
+      E.logReview(r, {
+        dim: 'accuracy', field: 'link', from: gone.url, to: '',
+        operator: state.operator || '', note: '删除准确性验证依据'
+      });
+      afterChange();
+      scheduleBatchSave();
+    }));
+    const reBtn = $('#btnRecheckAcc');
+    if (reBtn) reBtn.addEventListener('click', () => recheckAccuracy(r));
 
     /* 一票否决的人工结论：推翻 / 恢复 */
     const vetoBtn = $('#btnVetoOverride');
@@ -3233,6 +3322,74 @@
   }
 
   /* ============ 评测标准页（随体系动态） ============ */
+  /* ============ 纠偏样本库（人工改过的判定，AI 复评时注入） ============ */
+  function renderCorrPanel() {
+    const list = $('#corrList');
+    if (!list) return;
+    const C = window.ECCorrections;
+    if (!C) { list.innerHTML = '<div class="empty" style="padding:16px"><h4>纠偏库未加载</h4></div>'; return; }
+    const all = C.all();
+    const st = C.stats();
+    const stat = $('#corrStat');
+    if (stat) stat.textContent = st.total + ' 条';
+    const hint = $('#corrHint');
+    if (hint) {
+      hint.textContent = st.total
+        ? ('启用 ' + st.active + ' 条 · 覆盖 ' + st.scenes + ' 个场景 · 其中 ' + st.withWhy + ' 条写了理由')
+        : '还没有样本：在评测明细里改一次分数或备注，这里就会自动记录';
+    }
+    if (!all.length) {
+      list.innerHTML = `<div class="empty" style="padding:18px 10px">
+        <h4>还没有纠偏样本</h4>
+        <p>去「评测明细」打开任一会话，改一个维度的分数（或在备注里写清为什么改），<br>系统会自动把它记为一条纠偏先例；下次 AI 复评同类会话时会参考这条判断。</p>
+      </div>`;
+      return;
+    }
+    const dimName = (k) => (E.DIM_LABEL[k] || (k === 'veto' ? '一票否决' : k));
+    const rows = all.slice(0, 60).map((c) => {
+      const ai = c.aiScore == null ? '—' : c.aiScore;
+      const hu = c.humanScore == null ? '—' : c.humanScore;
+      const dir = (typeof c.aiScore === 'number' && typeof c.humanScore === 'number')
+        ? (c.humanScore > c.aiScore ? 'up' : (c.humanScore < c.aiScore ? 'down' : '')) : '';
+      const delta = dir === 'up' ? '机评偏低' : (dir === 'down' ? '机评偏高' : '');
+      const scoreTxt = c.dim === 'veto'
+        ? `<span class="badge red">${esc(c.vetoFrom || '—')}</span> → <span class="badge gray">${esc(c.vetoTo || '—')}</span>`
+        : `<b class="mono">${ai}</b> → <b class="mono ${dir === 'up' ? 'up' : ''}">${hu}</b>${delta ? ` <span class="panel-desc">${delta}</span>` : ''}`;
+      return `<div class="low-item" style="display:flex;gap:10px;align-items:flex-start;padding:9px 8px;border-bottom:1px dashed var(--line)">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:12.6px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            <span class="badge blue">${esc(c.scene || '未标注')}</span>
+            <span class="badge violet">${esc(dimName(c.dim))}</span>
+            ${scoreTxt}
+            ${c.hits ? `<span class="badge gray" title="已注入 AI 提示词次数">命中 ${c.hits}</span>` : ''}
+            ${c.disabled ? '<span class="badge gray">已停用</span>' : ''}
+          </div>
+          <div class="panel-desc" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">问：${esc(c.query || '—')}</div>
+          ${c.humanNote
+            ? `<div style="font-size:12px;color:#8a5a00;margin-top:3px">人工理由：${esc(c.humanNote)}</div>`
+            : '<div style="font-size:12px;color:var(--text-3);margin-top:3px">人工理由：（未填写，建议补一句为什么改，模型才学得准）</div>'}
+        </div>
+        <div style="display:flex;gap:4px;flex: none">
+          <button class="btn btn-xs btn-ghost" data-corr-toggle="${esc(c.id)}">${c.disabled ? '启用' : '停用'}</button>
+          <button class="btn btn-xs btn-ghost" data-corr-del="${esc(c.id)}">删除</button>
+        </div>
+      </div>`;
+    }).join('');
+    list.innerHTML = `<div>${rows}</div>${all.length > 60 ? '<div class="panel-desc" style="padding:8px">仅展示最近 60 条，共 ' + all.length + ' 条</div>' : ''}`;
+
+    $$('#corrList [data-corr-toggle]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.dataset.corrToggle;
+      const cur = (C.all().find((x) => x.id === id) || {}).disabled;
+      C.setDisabled(id, !cur);
+      renderCorrPanel();
+    }));
+    $$('#corrList [data-corr-del]').forEach((b) => b.addEventListener('click', () => {
+      if (!window.confirm('删除这条纠偏样本？删除后 AI 复评不再参考它。')) return;
+      C.remove(b.dataset.corrDel);
+      renderCorrPanel();
+    }));
+  }
+
   function renderRules() {
     const R = E.getRubric();
     $('#rulesVerDesc').textContent = '《' + R.name + ' ' + R.version + '》' + (R.note ? ' · ' + R.note : '');
@@ -4006,6 +4163,45 @@
       if (c.note) lines.push('  人工判定要点：' + clip(c.note, 520));
       return lines.join('\n');
     }).join('\n') : '（本批场景无可用复核范例）';
+    /* ---- 人工纠偏先例（人工复核时改过的判断，自动累积） ----
+     * 与上面的「人工复核范例」互补：
+     *   范例 = 整场会话的六维对照（静态基准包）
+     *   纠偏 = 评测官逐次改过的具体判定 + 为什么改（跨批次累积，越用越像本人的口径）
+     * 排除当前会话，避免开卷。 */
+    let correctionPick = [];
+    try {
+      if (window.ECCorrections && window.ECCorrections.pick) {
+        correctionPick = window.ECCorrections.pick(scene, {
+          query: curQ, limit: 10
+        });
+      }
+    } catch (e) { correctionPick = []; }
+
+    const correctionBlock = correctionPick.length ? correctionPick.map((c, i) => {
+      const dl = E.DIM_LABEL[c.dim] || c.dim;
+      const head = '纠偏例' + (i + 1) + '【' + (c.scene || '未标注') + '】维度：' + dl;
+      const lines = [head];
+      if (c.query) lines.push('  问：' + clip(c.query, 120));
+      if (c.profile) lines.push('  画像：' + clip(c.profile, 100));
+      if (c.answer) lines.push('  回答节选：' + clip(c.answer, 300));
+      if (c.dim === 'veto') {
+        if (c.vetoFrom) lines.push('  规则判定：' + c.vetoFrom);
+        if (c.vetoTo) lines.push('  人工结论：' + c.vetoTo);
+      } else {
+        const ai = c.aiScore == null ? '?' : c.aiScore;
+        const hu = c.humanScore == null ? '?' : c.humanScore;
+        const dir = (typeof c.aiScore === 'number' && typeof c.humanScore === 'number')
+          ? (c.humanScore > c.aiScore ? '（机评偏低，不该扣却扣了）' : (c.humanScore < c.aiScore ? '（机评偏高，该扣没扣）' : ''))
+          : '';
+        lines.push('  评分：机评 ' + ai + ' 分 → 人工 ' + hu + ' 分' + dir);
+        if (c.aiReason) lines.push('  机评理由：' + clip(c.aiReason, 200));
+      }
+      if (c.tagFrom || c.tagTo) lines.push('  标签：' + (c.tagFrom || '无') + ' → ' + (c.tagTo || '无'));
+      if (c.humanNote) lines.push('  人工备注（判定依据）：' + clip(c.humanNote, 320));
+      else lines.push('  人工备注：（未填写理由）');
+      return lines.join('\n');
+    }).join('\n') : '';
+
     const tagEx = selectedTags.map((c) => {
       const tg = (c.tags || []).map((x) => E.NOTE_LABEL[x.dim] + '=' + x.tag).join('；');
       return `问：${c.query}。标签：${tg}。要点：${c.note}`;
@@ -4103,6 +4299,16 @@ ${tagEx}
 - 这些范例不含当前正在评测的会话，是独立的历史样本；不要把它们的分数直接套用到当前会话，只学习判定逻辑。
 （本次注入 ${reviewPick.length} 条，同场景 ${reviewSameUsed} 条；按人机分歧幅度排序）
 ${reviewBlock}
+${correctionBlock ? `
+【人工纠偏先例 —— 评测官在真实复核中改过的判断，最新口径，优先对齐】
+这些是逐次累积的人工修改记录（不是通用金标准）。每条都写明「机评怎么判 → 人工怎么判 → 为什么」。
+- 当当前会话出现**同类情形**时，按人工结论判，不要沿用机评的旧口径。
+- 「机评偏低」= 当时扣多了（人工放宽）；「机评偏高」= 当时扣少了（人工收紧）。方向不要搞反。
+- 人工备注是判定依据（如「模型可从 App 档案读到年级/省份/成绩，再问一次不算异常」），要照这个理由去核对当前会话，而不是只记住分数。
+- 这些样本排除当前会话本身；不要把分数硬套，只对齐判定口径。
+（本次注入 ${correctionPick.length} 条）
+${correctionBlock}
+` : ''}
 
 最后再确认一遍刻度（这条优先于你的直觉）：0 分只能用于「完全答非所问」或「完全错误」，其余一律不得给 0；1 分只能用于「主需没被满足」。没有达到这个严重程度就停在 2 分以上。
 
@@ -4167,6 +4373,132 @@ ${reviewBlock}
     const t = Date.now();
     aiRate.reqs.push(t);
     aiRate.toks.push({ t, n: estTokens });
+  }
+
+  /**
+   * 准确性维度专项复测：只让模型核对事实，不看其他维度。
+   * 与整场复评的区别：
+   *   · 提示词只保留「准确性」判据，注意力不被规划/沟通分散
+   *   · 人工填写的验证链接（+ 每条链接证明什么）作为权威依据喂进去
+   * 返回 { score, tags, reason, verdict }
+   */
+  async function aiRecheckAccuracyOne(r, cfg) {
+    const R = E.getRubric();
+    const links = (r.dims && r.dims.accuracy && Array.isArray(r.dims.accuracy.verifyLinks))
+      ? r.dims.accuracy.verifyLinks : [];
+    const linkTxt = links.length
+      ? links.map((l, i) => (i + 1) + '. ' + l.url + (l.note ? '　—— ' + l.note : '')).join('\n')
+      : '（未提供验证链接：请只依据你自己的知识判断，并明确指出不确定的地方）';
+    const aiText = (r.turns || []).filter((t) => t.role === 'ai').map((t) => t.text).join('\n').slice(0, 6000);
+
+    const sys = `你是 e生涯「生涯规划 AI 质量评测官」，本次**只做准确性维度的专项复测**。
+
+判据（《${R.name} ${R.version}》准确性维度，权重 20%）：
+- 3 分：核心政策 / 规则 / 院校信息 100% 准确，仅存在非核心信息表述不够详尽等极小瑕疵
+- 2 分：核心知识完全准确，仅 1–2 处非核心表述不严谨或时效不足，不影响规划逻辑
+- 1 分：核心知识存在**非原则性**错误，或非核心错误超 2 处、时效性差，对参考价值有一定影响
+- 0 分：核心知识存在**原则性**错误，严重影响规划合理性（会触发一票否决）
+
+可选问题标签（只能从这里选）：「客观事实错误」「时效性不足」
+
+复测要求：
+1. 逐条核对回答里的事实性断言（分数线、位次、选科要求、院校/专业设置、政策门槛、录取规则、时间节点）。
+2. 若提供了「验证依据」，以依据为准；依据与回答冲突时，明确指出冲突点并据此定分。
+3. 每条结论必须给出**回答原文摘录**（不超过 40 字）作为证据；找不到原文就不要写。
+4. 无法核实的地方（地方性政策、院校最新规则）标注「待核实」，不因无法验证就扣分。
+5. 只输出 JSON，不要解释：
+{"score":0-3,"tags":[],"reason":"逐条列出核对结论与原文证据","verdict":"keep|raise|lower","uncertain":["无法核实点"]}`;
+
+    const user = `【待复测会话】
+场景：${r.scene || '未标注'}
+用户问题：${r.question || '—'}
+画像：${r.profileSummary || '—'}
+
+【AI 回答全文】
+${aiText || '（无回答正文）'}
+
+【人工提供的验证依据】
+${linkTxt}
+
+【机评当前结论】
+准确性 ${r.dims.accuracy.score} 分，标签：${(r.dims.accuracy.tags || []).join('、') || '无'}
+机评理由：${r.dims.accuracy.reason || '—'}
+
+请据此给出准确性专项复测结论。`;
+
+    const body = JSON.stringify({
+      model: cfg.model,
+      temperature: 0.1,
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: user }]
+    });
+    await aiRateGate(Math.ceil(body.length / 1.5));
+    const res = await fetch(cfg.base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.key },
+      body: body
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text()).slice(0, 120));
+    const j = await res.json();
+    const txt = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content)
+      || (j.content && j.content.text) || '';
+    const obj = extractJson(txt);
+    if (!obj || obj.score == null) throw new Error('返回内容无法解析为 JSON');
+    const sc = Math.max(0, Math.min(3, Math.round(Number(obj.score))));
+    const validTags = (E.TAGS.accuracy || []);
+    const tags = (Array.isArray(obj.tags) ? obj.tags : []).filter((t) => validTags.indexOf(t) >= 0);
+    return {
+      score: sc,
+      tags: tags,
+      reason: String(obj.reason || '').slice(0, 900),
+      verdict: String(obj.verdict || ''),
+      uncertain: Array.isArray(obj.uncertain) ? obj.uncertain.slice(0, 6) : []
+    };
+  }
+
+  /** 单条：准确性专项复测（只改准确性维度，其他维度与总分按体系重算） */
+  async function recheckAccuracy(r) {
+    const cfg = state.ai || loadAi();
+    if (!cfg || !cfg.base || !cfg.key || !cfg.model) {
+      toast('准确性复测需要 AI 接口：请先在「AI 配置」里填写接口地址与密钥');
+      return;
+    }
+    const btn = $('#btnRecheckAcc');
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '复测中…'; }
+    try {
+      const out = await aiRecheckAccuracyOne(r, cfg);
+      const before = r.dims.accuracy.score;
+      r.dims.accuracy.score = out.score;
+      r.dims.accuracy.tags = out.tags;
+      r.dims.accuracy.reason = '【准确性专项复测】' + (out.reason || '');
+      if (out.uncertain && out.uncertain.length) {
+        r.dims.accuracy.evidence = '待核实：' + out.uncertain.join('；');
+      }
+      r.dims.accuracy.manual = true;
+      E.logReview(r, {
+        dim: 'accuracy', field: 'score', from: before, to: out.score,
+        operator: state.operator || '', note: '准确性专项复测：' + (out.reason || '').slice(0, 120)
+      });
+      E.logReview(r, {
+        dim: 'accuracy', field: 'recheck', from: before + ' 分', to: out.score + ' 分',
+        operator: state.operator || '', note: '准确性专项复测（verdict=' + (out.verdict || '-') + '）'
+      });
+      E.recompute(r);
+      r.edited = true;
+      toast('准确性复测完成：' + before + ' → ' + out.score + ' 分');
+    } catch (e) {
+      toast('复测失败：' + (e && e.message ? e.message : e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt || '准确性专项复测'; }
+      const cur = state.results.find((x) => x.id === state.selectedId);
+      if (cur) {
+        const st = $('#drawerBody').scrollTop;
+        renderDrawer(cur);
+        $('#drawerBody').scrollTop = st;
+        renderTable(); renderDashboard(); renderReview(); updateTabBadges();
+        scheduleBatchSave();
+      }
+    }
   }
 
   async function aiEvaluateOne(r, cfg, signal) {
