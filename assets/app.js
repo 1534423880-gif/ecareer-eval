@@ -3655,6 +3655,7 @@
         ? ('启用 ' + st.active + ' 条（含 ' + (st.cases || st.total) + ' 次纠偏）'
           + ' · 覆盖 ' + st.scenes + ' 个场景'
           + ' · ' + st.withWhy + ' 条写了理由'
+          + (st.recheck ? ' · ' + st.recheck + ' 条为复测备注（优先采用）' : '')
           + (st.merged ? ' · ' + st.merged + ' 条已合并同类' : ''))
         : '还没有样本：在评测明细里改一次分数或备注，这里就会自动记录';
     }
@@ -3681,6 +3682,7 @@
             <span class="badge blue">${esc(c.scene || '未标注')}</span>
             <span class="badge violet">${esc(dimName(c.dim))}</span>
             ${scoreTxt}
+            ${(C.kindOf ? C.kindOf(c) : '') === 'recheck' ? '<span class="badge green" title="备注来自人工复测（经过核实），注入 AI 提示词时优先采用">复测备注</span>' : ((C.kindOf ? C.kindOf(c) : '') === 'manual' ? '<span class="badge blue" title="人工手填的复核备注">人工备注</span>' : '')}
             ${(Number(c.count) || 1) > 1 ? `<span class="badge green" title="同一类纠偏（同场景/同维度/同分数变化）已合并，代表案例 ${(c.cases || []).length + 1} 个">同类 ${Number(c.count)} 例</span>` : ''}
             ${c.hits ? `<span class="badge gray" title="已注入 AI 提示词次数">命中 ${c.hits}</span>` : ''}
             ${c.disabled ? '<span class="badge gray">已停用</span>' : ''}
@@ -4516,7 +4518,9 @@
 
     const correctionBlock = correctionPick.length ? correctionPick.map((c, i) => {
       const dl = E.DIM_LABEL[c.dim] || c.dim;
-      const head = '纠偏例' + (i + 1) + '【' + (c.scene || '未标注') + '】维度：' + dl;
+      const cKind = (window.ECCorrections && window.ECCorrections.kindOf) ? window.ECCorrections.kindOf(c) : '';
+      const head = '纠偏例' + (i + 1) + '【' + (c.scene || '未标注') + '】维度：' + dl
+        + (cKind === 'recheck' ? '（人工复测核实，权重最高）' : (cKind === 'manual' ? '（人工复核）' : ''));
       const lines = [head];
       if (c.query) lines.push('  问：' + clip(c.query, 120));
       if (c.profile) lines.push('  画像：' + clip(c.profile, 100));
@@ -4642,6 +4646,7 @@ ${correctionBlock ? `
 - 当当前会话出现**同类情形**时，按人工结论判，不要沿用机评的旧口径。
 - 「机评偏低」= 当时扣多了（人工放宽）；「机评偏高」= 当时扣少了（人工收紧）。方向不要搞反。
 - 人工备注是判定依据（如「模型可从 App 档案读到年级/省份/成绩，再问一次不算异常」），要照这个理由去核对当前会话，而不是只记住分数。
+- **优先级**：标注「人工复测核实」的样本是评测官逐一复测后留下的结论，可信度最高，遇到冲突时以它为准；只有分数变化、没有备注的样本权重最低，仅作参考。
 - 这些样本排除当前会话本身；不要把分数硬套，只对齐判定口径。
 （本次注入 ${correctionPick.length} 条）
 ${correctionBlock}
