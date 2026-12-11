@@ -61,6 +61,46 @@
     return [scene, dim, 'score', String(s.aiScore), String(s.humanScore)].join('|');
   }
 
+  /**
+   * 备注来源：recheck（人工复测留下的备注，通常经过核实、带验证依据）
+   *          manual（人工手填/改分时写的备注）
+   *          ''    （只有分数变化，没写理由）
+   * 复测备注质量最高 —— 注入提示词时优先采用。
+   */
+  function detectNoteKind(r, entry, dim) {
+    var note = String((entry && entry.note) || '');
+    if (/复测/.test(note)) return 'recheck';
+    try {
+      var log = (r && r.reviewLog) || [];
+      for (var i = log.length - 1; i >= Math.max(0, log.length - 4); i--) {
+        var it = log[i];
+        if (it && it.field === 'recheck' && (!it.dim || it.dim === dim)) return 'recheck';
+      }
+      var reason = String((r && r.dims && r.dims[dim] && r.dims[dim].reason) || '');
+      if (reason.indexOf('专项复测') >= 0) return 'recheck';
+    } catch (e) { /* 忽略 */ }
+    var mn = String((r && r.dims && r.dims[dim] && r.dims[dim].noteManual) || '');
+    if (note || mn) return 'manual';
+    return '';
+  }
+
+  /** 兜底读取来源（兼容历史样本：没有 noteKind 字段时按备注文本推断） */
+  function kindOf(s) {
+    if (!s) return '';
+    if (s.noteKind === 'recheck' || s.noteKind === 'manual') return s.noteKind;
+    var note = String(s.humanNote || '');
+    if (/复测/.test(note)) return 'recheck';
+    if (note.trim()) return 'manual';
+    return '';
+  }
+
+  /** 备注优先级：复测备注 3 > 人工备注 2 > 无备注 0 */
+  function noteRank(s) {
+    var k = kindOf(s);
+    if (k === 'recheck') return 3;
+    return k === 'manual' ? 2 : 0;
+  }
+
   /** 从评测结果里抽上下文（回答正文很关键：模型要看到「被判的是什么」） */
   function contextOf(r) {
     var aiText = '';
@@ -108,6 +148,7 @@
       id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       scene: ctx.scene, query: ctx.query, dim: dim || 'veto',
       field: field,
+      noteKind: detectNoteKind(r, entry, dim || 'veto'),
       createdAt: nowISO(), hits: 0, disabled: false, count: 1, cases: []
     };
 
@@ -139,6 +180,18 @@
     var mn = (r.dims && r.dims[dim] && r.dims[dim].noteManual) || '';
     if (mn && !sample.humanNote) sample.humanNote = clip(mn, 300);
 
+    /* 来源只升不降：已经是「复测」的不被普通改分覆盖 */
+    var nk = detectNoteKind(r, entry, dim || 'veto');
+    if (noteRank({ noteKind: nk }) > noteRank(sample) || !sample.noteKind) sample.noteKind = nk;
+    /* 复测样本若没写备注，用复测结论当理由（复测把原来的机评理由改写成了 «【准确性专项复测】…»） */
+    if (nk === 'recheck' && !String(sample.humanNote || '').trim()) {
+      var raw = String((r && r.dims && r.dims[dim] && r.dims[dim].reason) || '');
+      if (/复测/.test(raw)) {           /* 只接受复测改写过的理由，避免把机评理由当成人工理由 */
+        var rr = raw.replace(/^【[^】]*复测】/, '').trim();
+        if (rr) sample.humanNote = clip(rr, 300);
+      }
+    }
+
     sample.updatedAt = nowISO();
     sample.operator = entry.operator || sample.operator || '';
 
@@ -162,6 +215,7 @@
         if (sample.humanNote && (!base.humanNote || String(sample.humanNote).length > String(base.humanNote).length)) {
           base.humanNote = sample.humanNote;
         }
+        if (noteRank(sample) > noteRank(base)) base.noteKind = sample.noteKind;
         base.updatedAt = nowISO();
         base.operator = sample.operator || base.operator || '';
         writeAll(arr);
@@ -232,12 +286,12 @@
       return {
         s: s, i: i,
         same: cur && String(s.scene || '').trim() === cur,
-        hasWhy: !!String(s.humanNote || '').trim(),
+        rank: noteRank(s),
         delta: Math.abs((Number(s.humanScore) || 0) - (Number(s.aiScore) || 0))
       };
     }).sort(function (a, b) {
       if (a.same !== b.same) return a.same ? -1 : 1;      /* 同场景绝对优先 */
-      if (a.hasWhy !== b.hasWhy) return a.hasWhy ? -1 : 1; /* 有理由的更能教会模型 */
+      if (a.rank !== b.rank) return b.rank - a.rank;       /* 优先采用「有复测备注」的样本，其次有普通人工备注 */
       if (a.delta !== b.delta) return b.delta - a.delta;   /* 分歧大的更有信息量 */
       return String(b.s.updatedAt || '').localeCompare(String(a.s.updatedAt || ''));
     });
@@ -263,14 +317,18 @@
       scenes[s.scene || '(未标注)'] = 1;
       if (String(s.humanNote || '').trim()) withWhy++;
     });
-    var cases = 0;
-    arr.forEach(function (s) { cases += (Number(s.count) || 1); });
+    var cases = 0, recheck = 0;
+    arr.forEach(function (s) {
+      cases += (Number(s.count) || 1);
+      if (kindOf(s) === 'recheck') recheck++;
+    });
     return {
       total: arr.length,
       active: arr.filter(function (s) { return !s.disabled; }).length,
       scenes: Object.keys(scenes).length,
       withWhy: withWhy,
       merged: arr.filter(function (s) { return (Number(s.count) || 1) > 1; }).length,
+      recheck: recheck,
       cases: cases
     };
   }
@@ -303,6 +361,7 @@
       if (s.humanNote && (!base.humanNote || String(s.humanNote).length > String(base.humanNote).length)) {
         base.humanNote = s.humanNote;
       }
+      if (noteRank(s) > noteRank(base)) base.noteKind = s.noteKind;
       if (String(s.updatedAt || '') > String(base.updatedAt || '')) base.updatedAt = s.updatedAt;
       base.hits = (Number(base.hits) || 0) + (Number(s.hits) || 0);
       if (s.disabled && !base.disabled) base.disabled = false;
@@ -315,6 +374,8 @@
     KEY: KEY,
     learn: learn,
     sigOf: sigOf,
+    kindOf: kindOf,
+    noteRank: noteRank,
     compact: compact,
     pick: pick,
     stats: stats,
