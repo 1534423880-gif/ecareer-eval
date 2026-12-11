@@ -45,6 +45,22 @@
     return [String(scene || '').trim(), String(query || '').trim().slice(0, 40), String(dim || '')].join('||');
   }
 
+  /**
+   * 纠偏签名：判定「同类纠偏」的依据。
+   * 同类 = 同场景 + 同维度 + 同判定类型 + 同「机评 → 人工」变化（或同标签/同否决结论）。
+   * 目的：同一个判断被反复纠正时合并成一条，而不是堆成几十条重复样本。
+   */
+  function sigOf(s) {
+    if (!s) return '';
+    var scene = String(s.scene || '').trim();
+    var dim = String(s.dim || '').trim();
+    if (dim === 'veto') return [scene, 'veto', s.vetoFrom || '', s.vetoTo || ''].join('|');
+    var kind = s.field || (typeof s.humanScore === 'number' ? 'score' : (s.tagTo ? 'tag' : 'note'));
+    if (kind === 'tag') return [scene, dim, 'tag', s.tagFrom || '', s.tagTo || ''].join('|');
+    if (kind === 'note') return [scene, dim, 'note'].join('|');
+    return [scene, dim, 'score', String(s.aiScore), String(s.humanScore)].join('|');
+  }
+
   /** 从评测结果里抽上下文（回答正文很关键：模型要看到「被判的是什么」） */
   function contextOf(r) {
     var aiText = '';
@@ -91,9 +107,11 @@
     var sample = existing || {
       id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       scene: ctx.scene, query: ctx.query, dim: dim || 'veto',
-      createdAt: nowISO(), hits: 0, disabled: false
+      field: field,
+      createdAt: nowISO(), hits: 0, disabled: false, count: 1, cases: []
     };
 
+    sample.field = field;
     sample.profile = ctx.profile;
     sample.answer = ctx.answer;
 
@@ -123,6 +141,33 @@
 
     sample.updatedAt = nowISO();
     sample.operator = entry.operator || sample.operator || '';
+
+    /* ---- 同类合并 ----
+       同一个「场景 + 维度 + 判定类型 + 变化」被重复纠正时，不新增条目，
+       而是并入已有一条：count 累加、追加代表案例、理由取更具体的一版。 */
+    if (i < 0) {
+      var sig = sigOf(sample);
+      var j = -1;
+      for (var m = 0; m < arr.length; m++) {
+        if (sigOf(arr[m]) === sig) { j = m; break; }
+      }
+      if (j >= 0) {
+        var base = arr[j];
+        base.count = (Number(base.count) || 1) + 1;
+        base.cases = Array.isArray(base.cases) ? base.cases : [];
+        var addCase = { query: clip(ctx.query, 80), answer: clip(ctx.answer, 200) };
+        var dup = base.cases.some(function (c) { return String(c.query || '').trim() === addCase.query; });
+        if (!dup && addCase.query) base.cases.push(addCase);
+        if (base.cases.length > 4) base.cases = base.cases.slice(-4);
+        if (sample.humanNote && (!base.humanNote || String(sample.humanNote).length > String(base.humanNote).length)) {
+          base.humanNote = sample.humanNote;
+        }
+        base.updatedAt = nowISO();
+        base.operator = sample.operator || base.operator || '';
+        writeAll(arr);
+        return base;
+      }
+    }
 
     if (i >= 0) arr[i] = sample; else arr.unshift(sample);
 
@@ -218,17 +263,59 @@
       scenes[s.scene || '(未标注)'] = 1;
       if (String(s.humanNote || '').trim()) withWhy++;
     });
+    var cases = 0;
+    arr.forEach(function (s) { cases += (Number(s.count) || 1); });
     return {
       total: arr.length,
       active: arr.filter(function (s) { return !s.disabled; }).length,
       scenes: Object.keys(scenes).length,
-      withWhy: withWhy
+      withWhy: withWhy,
+      merged: arr.filter(function (s) { return (Number(s.count) || 1) > 1; }).length,
+      cases: cases
     };
+  }
+
+  /** 把库里已有的同类样本一次性归并（用于历史数据清理） */
+  function compact() {
+    var arr = readAll();
+    var before = arr.length;
+    var out = [];
+    var idx = {};
+    arr.forEach(function (s) {
+      var sig = sigOf(s);
+      if (idx[sig] == null) {
+        idx[sig] = out.length;
+        var keep = s;
+        keep.count = Number(keep.count) || 1;
+        out.push(keep);
+        return;
+      }
+      var base = out[idx[sig]];
+      base.count = (Number(base.count) || 1) + (Number(s.count) || 1);
+      base.cases = Array.isArray(base.cases) ? base.cases : [];
+      var merged = (Array.isArray(s.cases) ? s.cases : []).concat([{ query: s.query, answer: s.answer }]);
+      merged.forEach(function (c) {
+        if (!c || !c.query) return;
+        var dup = base.cases.some(function (x) { return String(x.query || '').trim() === String(c.query).trim(); });
+        if (!dup) base.cases.push({ query: c.query, answer: c.answer || '' });
+      });
+      if (base.cases.length > 4) base.cases = base.cases.slice(-4);
+      if (s.humanNote && (!base.humanNote || String(s.humanNote).length > String(base.humanNote).length)) {
+        base.humanNote = s.humanNote;
+      }
+      if (String(s.updatedAt || '') > String(base.updatedAt || '')) base.updatedAt = s.updatedAt;
+      base.hits = (Number(base.hits) || 0) + (Number(s.hits) || 0);
+      if (s.disabled && !base.disabled) base.disabled = false;
+    });
+    writeAll(out);
+    return { before: before, after: out.length, merged: before - out.length };
   }
 
   global.ECCorrections = {
     KEY: KEY,
     learn: learn,
+    sigOf: sigOf,
+    compact: compact,
     pick: pick,
     stats: stats,
     all: readAll,
