@@ -664,6 +664,22 @@
         reasons.push('首轮画像仅收集 ' + n + '/' + need + ' 项（缺' + missKeys(keys, prof) + '）即给出规划建议，属提前输出规划（未锁定单一结论，不否决）');
       }
       ev.push('【画像】第1轮AI：' + clip(firstAi.text, 70));
+    } else if (preCollected) {
+      /* 已声明画像来自 App 档案/表单：对话文本里看不到采集过程属正常，
+         不按「文本缺字段」扣分 —— 基准 3 分。
+         只有当「规划结果确实没有结合重要画像因素」时才降一档（→2）。 */
+      score = 3;
+      const anchors = profileAnchors(prof);
+      const planText = turns.filter((t) => t.role === 'ai').map((t) => t.text).join('\n');
+      const hit = anchors.filter((a) => planText.indexOf(a) >= 0);
+      if (anchors.length >= 2 && hit.length === 0) {
+        score = 2;
+        reasons.push('画像来自档案/表单（文本可核验 ' + n + '/' + need + ' 项），但规划内容未引用任何重要画像因素（' + anchors.slice(0, 4).join('/') + '），针对性不足');
+        ev.push('【画像】画像锚点：' + anchors.slice(0, 4).join('/') + '；规划文本未提及');
+      } else {
+        reasons.push('已声明画像来自档案/表单，按 3 分基准（文本可核验 ' + n + '/' + need + ' 项不作为扣分依据）'
+          + (hit.length ? '；规划已结合画像因素（' + hit.slice(0, 3).join('、') + '）' : '；规划未见与画像明显脱节'));
+      }
     } else if (n >= need) {
       score = 3;
       reasons.push('场景必采画像收集完整（' + got.join('、') + '）');
@@ -673,10 +689,6 @@
     } else if (n === need - 2) {
       score = 1; tags.push('缺失必采字段');
       reasons.push('画像仅收集 ' + n + '/' + need + ' 项，缺「' + missKeys(keys, prof) + '」，缺失 1-2 个核心必采字段');
-    } else if (preCollected) {
-      /* 已声明画像来自档案/表单：文本里看不到≠没采集，最低 2 分，只提示未能从对话核验 */
-      score = 2;
-      reasons.push('对话文本中可核验的必采字段为 ' + n + '/' + need + ' 项（缺「' + missKeys(keys, prof) + '」），但已声明画像来自 App 档案或表单采集，不按缺失扣分');
     } else if (n >= 1 || need <= 2) {
       /* 缺 2 个以上但仍有信息：属于「收集不足」，扣到 1 分即可，不轻易判 0 */
       score = 1; tags.push('缺失必采字段');
@@ -689,8 +701,7 @@
     // 学段是任何场景的硬性必采字段
     if (!prof.fields['学段']) {
       if (preCollected) {
-        if (score > 2) score = 2;
-        reasons.push('对话中未见学段，但已声明画像来自档案/表单（以档案为准）');
+        reasons.push('对话中未见学段，已按「画像来自档案/表单」处理，不据此扣分');
       } else {
         if (score > 1) score = 1;
         if (tags.indexOf('缺失必采字段') < 0) tags.push('缺失必采字段');
@@ -698,7 +709,7 @@
       }
     }
 
-    if (askCount >= 5) {
+    if (askCount >= (preCollected ? 8 : 5)) {
       if (score > 2) score = 2;
       if (tags.indexOf('冗余 / 机械追问') < 0) tags.push('冗余 / 机械追问');
       reasons.push('首轮一次性抛出 ' + askCount + ' 个问题，提问机械堆砌、冗余');
@@ -707,6 +718,34 @@
 
     if (!reasons.length) reasons.push('画像收集完整、提问自然，未违反「先画像后规划」');
     return { score: clampScore(score), tags: uniq(tags), reason: reasons.join('；'), evidence: ev.join(' \n'), confidence, earlyPlanVeto };
+  }
+
+  /* 从画像里抽「重要因素」锚点：学段 / 成绩数值 / 成绩档位 / 城市 / 选科 / 兴趣 / 目标。
+     用于判断规划结果是否真的把画像用上了（宽松判定：命中任一即算结合）。 */
+  function profileAnchors(prof) {
+    const f = (prof && prof.fields) || {};
+    const out = [];
+    const push = (v) => {
+      const t = String(v == null ? '' : v).trim();
+      if (t.length >= 2 && out.indexOf(t) < 0) out.push(t);
+    };
+    if (f['学段']) push(f['学段']);
+    if (f['成绩']) {
+      const num = String(f['成绩']).match(/\d{2,3}/);
+      if (num) push(num[0]);
+      const lv = String(f['成绩']).match(/(拔尖|优秀|中上|中游|中等|中下|偏下|落后)/);
+      if (lv) push(lv[1]);
+    }
+    if (f['城市']) push(String(f['城市']).replace(/市$/, ''));
+    if (f['选科']) push(f['选科']);
+    ['兴趣', '目标', '专业', '特长', '学习状态'].forEach((k) => {
+      const v = String(f[k] || '');
+      v.split(/[、，,;；/\s（）()｜|]+/).forEach((w) => {
+        const w2 = w.replace(/^(喜欢|想学|想做|想考|考虑|希望|打算|报考|目标)/, '').trim();
+        if (w2.length >= 2 && w2.length <= 6) push(w2);
+      });
+    });
+    return out;
   }
 
   function missKeys(keys, prof) {
