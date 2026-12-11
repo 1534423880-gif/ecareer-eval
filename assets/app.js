@@ -45,7 +45,7 @@
     importMeta: null,   /* { stats, source } —— 本次导入的会话归并情况，用于面板与导出 */
     lastImport: null,   /* { kind:'excel'|'text', ... } —— 供「重新归并」复用 */
     selectedId: null,
-    filters: { q: '', scene: '', veto: '', review: '', score: '', dims: {} },
+    filters: { q: '', scene: '', veto: '', review: '', score: '', excl: 'hide', dims: {} },
     ai: loadAi(),
     /* 数据来源声明：画像可能已在 App 档案/表单中采集，文本看不到采集过程。默认开启。 */
     preProfile: store.get('ecareer_eval_preprofile') !== '0',
@@ -932,7 +932,7 @@
     const hint = $('#preProfileHint');
     if (hint) {
       hint.textContent = on
-        ? '已声明：画像来自档案/表单，不判「提前输出规划」；画像维度缺字段时不低于 2 分'
+        ? '已声明：画像来自档案/表单，不判「提前输出规划」；画像维度按 3 分基准，仅当规划未结合画像因素才降为 2'
         : '未声明：按对话文本判定画像采集过程（可能出现「提前输出规划」）';
     }
   }
@@ -1569,6 +1569,10 @@
     const f = state.filters;
     return state.results.filter((r) => {
       if (!r.ok) return true;
+      /* 废弃数据：默认隐藏；可切换「仅看废弃」「全部」 */
+      const mode = f.excl || 'hide';
+      if (mode === 'hide' && r.excluded) return false;
+      if (mode === 'only' && !r.excluded) return false;
       if (f.q) {
         const hay = [r.scene, r.question, r.profileSummary, r.notes, r.evidence, r.expert, r.skillName].join(' ');
         if (hay.toLowerCase().indexOf(f.q.toLowerCase()) < 0) return false;
@@ -1742,9 +1746,11 @@
     renderTable(); renderDashboard(); renderReview(); updateTabBadges(); updateVerChip();
     scheduleBatchSave();
     const active = okResults().length;
+    const hideMode = (state.filters.excl || 'hide') === 'hide';
     toast(next
-      ? '已废弃该条（不计入统计），当前有效 ' + active + ' 条'
-      : '已恢复该条，当前有效 ' + active + ' 条');
+      ? ('已废弃该条（不计入统计），当前有效 ' + active + ' 条'
+        + (hideMode ? '；已从列表隐藏，如需恢复请把筛选切到「仅看废弃」' : ''))
+      : ('已恢复该条，当前有效 ' + active + ' 条'));
   }
 
   /**
@@ -1814,9 +1820,21 @@
     sel.innerHTML = '<option value="">全部场景</option>' + scenes.map((s) => `<option value="${esc(s)}"${cur === s ? ' selected' : ''}>${esc(s)}</option>`).join('');
 
     const exclAll = state.results.filter((r) => r.ok && r.excluded).length;
-    $('#tableCount').textContent = list.length
-      ? ('显示 ' + list.length + ' / ' + state.results.length + ' 条' + (exclAll ? '（已废弃 ' + exclAll + '）' : ''))
-      : '';
+    const exclMode = state.filters.excl || 'hide';
+    let countTxt = '';
+    if (list.length) {
+      countTxt = '显示 ' + list.length + ' / ' + state.results.length + ' 条';
+      if (exclAll) {
+        countTxt += exclMode === 'only'
+          ? '（仅看废弃 ' + exclAll + ' 条）'
+          : (exclMode === 'all' ? '（含废弃 ' + exclAll + ' 条）' : '（已隐藏废弃 ' + exclAll + ' 条）');
+      }
+    } else if (exclAll && exclMode === 'hide') {
+      countTxt = '当前筛选下没有有效会话；' + exclAll + ' 条已废弃，切到「仅看废弃」可查看';
+    } else if (exclMode === 'only' && !exclAll) {
+      countTxt = '当前批次没有被废弃的记录';
+    }
+    $('#tableCount').textContent = countTxt;
     syncDimBar();
     const staleN = state.results.filter((r) => r.ok && r.rubricStamp && r.rubricStamp !== E.rubricStamp()).length;
     const st = $('#staleTip');
@@ -3624,6 +3642,7 @@
   function renderCorrPanel() {
     const list = $('#corrList');
     if (!list) return;
+    bindCorrMerge();
     const C = window.ECCorrections;
     if (!C) { list.innerHTML = '<div class="empty" style="padding:16px"><h4>纠偏库未加载</h4></div>'; return; }
     const all = C.all();
@@ -3633,7 +3652,10 @@
     const hint = $('#corrHint');
     if (hint) {
       hint.textContent = st.total
-        ? ('启用 ' + st.active + ' 条 · 覆盖 ' + st.scenes + ' 个场景 · 其中 ' + st.withWhy + ' 条写了理由')
+        ? ('启用 ' + st.active + ' 条（含 ' + (st.cases || st.total) + ' 次纠偏）'
+          + ' · 覆盖 ' + st.scenes + ' 个场景'
+          + ' · ' + st.withWhy + ' 条写了理由'
+          + (st.merged ? ' · ' + st.merged + ' 条已合并同类' : ''))
         : '还没有样本：在评测明细里改一次分数或备注，这里就会自动记录';
     }
     if (!all.length) {
@@ -3659,10 +3681,11 @@
             <span class="badge blue">${esc(c.scene || '未标注')}</span>
             <span class="badge violet">${esc(dimName(c.dim))}</span>
             ${scoreTxt}
+            ${(Number(c.count) || 1) > 1 ? `<span class="badge green" title="同一类纠偏（同场景/同维度/同分数变化）已合并，代表案例 ${(c.cases || []).length + 1} 个">同类 ${Number(c.count)} 例</span>` : ''}
             ${c.hits ? `<span class="badge gray" title="已注入 AI 提示词次数">命中 ${c.hits}</span>` : ''}
             ${c.disabled ? '<span class="badge gray">已停用</span>' : ''}
           </div>
-          <div class="panel-desc" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">问：${esc(c.query || '—')}</div>
+          <div class="panel-desc" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">问：${esc(c.query || '—')}${(Array.isArray(c.cases) && c.cases.length) ? `　<span style="color:var(--text-3)">（另有 ${c.cases.length} 个同类案例已归并）</span>` : ''}</div>
           ${c.humanNote
             ? `<div style="font-size:12px;color:#8a5a00;margin-top:3px">人工理由：${esc(c.humanNote)}</div>`
             : '<div style="font-size:12px;color:var(--text-3);margin-top:3px">人工理由：（未填写，建议补一句为什么改，模型才学得准）</div>'}
@@ -3686,6 +3709,22 @@
       C.remove(b.dataset.corrDel);
       renderCorrPanel();
     }));
+  }
+
+  function bindCorrMerge() {
+    const b = $('#btnCorrMerge');
+    if (!b || b.dataset.bound) return;
+    b.dataset.bound = '1';
+    b.addEventListener('click', () => {
+      const C = window.ECCorrections;
+      if (!C || !C.compact) { toast('纠偏库未加载'); return; }
+      const st = C.stats();
+      if (!st.total) { toast('还没有纠偏样本'); return; }
+      const r = C.compact();
+      if (r.merged > 0) toast('已合并 ' + r.merged + ' 条同类样本（' + r.before + ' → ' + r.after + ' 条）');
+      else toast('没有可合并的同类样本（共 ' + r.before + ' 条）');
+      renderCorrPanel();
+    });
   }
 
   function renderRules() {
@@ -4553,11 +4592,11 @@ ${vetoBlock}
 ${rules}
 ${state.preProfile !== false ? '【本批数据前提】用户画像可能已保存在 App 档案中，或在对话过程中通过表单收集，对话文本里看不到采集过程。因此：'
   + String.fromCharCode(10) + '- 不得因为「首轮没有追问画像」判「提前输出规划」，也不得据此触发否决；'
-  + String.fromCharCode(10) + '- 画像维度不得因文本里没有学段/成绩等字段而判 0 或 1 分，最低 2 分，并在理由中说明「画像来自档案/表单」。'
+  + String.fromCharCode(10) + '- 画像维度基准 3 分：不得因文本里没有学段/成绩等字段而扣分；只有当「规划结果确实没有结合任何重要画像因素（学段/成绩/城市/选科/兴趣/目标）」时才降一档到 2 分，并在理由里写明是哪个画像因素没被用上。没有明显脱节就必须给 3 分。'
   + String.fromCharCode(10) : ''}
 评分前必须自检（重要，避免系统性压分）：
 1. 先用上面的场景必采字段核对用户已提供的信息；用户已提供的不算缺失，非必采字段缺失不扣分。
-2. 画像分档：必采字段齐全=3；缺 1-2 个必采字段=1；缺 2 个以上=0；只有缺失的是非必采影响因素时才给 2。不得因为「信息可以更细」判缺失。
+2. 画像分档：必采字段齐全=3；缺 1-2 个必采字段=1；缺 2 个以上=0；只有缺失的是非必采影响因素时才给 2。不得因为「信息可以更细」判缺失。**若本批已声明画像来自 App 档案/表单，则不按上述缺失分档：一律以 3 分为基准，只有规划内容明显没结合任何重要画像因素时才降为 2 分。**
 3. 只有 AI 首轮直接给出具体方案/结论且没有先追问，才可判「提前输出规划」并触发否决；先追问、或只给条件式分支建议，画像最高扣到 2 分，不得判 0，不得触发否决。
 4. 每个维度独立判断；没有实质问题必须给 3 分，不能因为「还可以更全面」扣分。金标准库中正面案例（全 3 分）与失分案例并存，先判断回答属于哪一类，不要默认扣分。
 【0 / 1 分严格刻度 —— 这是本平台最重要的评分纪律】
@@ -4633,7 +4672,7 @@ ${correctionBlock}
       r.turns.map((t) => (t.role === 'user' ? '用户：' : 'AI：') + t.text).join('\n') +
       `\n\n已知过程信息：专家=${r.expert || '无'}；Skill=${r.skillName || '无'}；Trace=${r.process.hasTrace ? '有' : '无'}` +
       atPlan + form + (stdScene ? NL + stdScene : '') + anchor
-      + (state.preProfile !== false ? NL + '数据说明：该用户画像已在 App 档案/表单中采集，对话文本中看不到采集过程属正常，不判「提前输出规划」。' : '');
+      + (state.preProfile !== false ? NL + '数据说明：该用户画像已在 App 档案/表单中采集，对话文本中看不到采集过程属正常，不判「提前输出规划」；画像维度按 3 分基准，只有规划明显未结合画像因素时才给 2。' : '');
   }
 
   function extractJson(text) {
@@ -5405,6 +5444,7 @@ ${linkTxt}
     on('#filterVeto', 'change', (e) => { state.filters.veto = e.target.value; renderTable(); });
     on('#filterReview', 'change', (e) => { state.filters.review = e.target.value; renderTable(); });
     on('#filterScore', 'change', (e) => { state.filters.score = e.target.value; renderTable(); });
+    on('#filterExcl', 'change', (e) => { state.filters.excl = e.target.value; renderTable(); });
 
     /* 看板：缺陷总结（可修正、可确认） */
     on('#btnDefectRegen', 'click', () => {
